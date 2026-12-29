@@ -71,3 +71,13 @@ Kalan riskler:
 ## Koalisyon V2 Güncellemesi & Son Doğrulama (Tamamlandı)
 - [x] `KOALISYON_MASTER_PLAN_V2.md` kapsamındaki tüm hata düzeltmeleri, `EsnafDB` v5 (`counters`, `sortOrder`, `creditSettledBusinessDay`), `Nakit+Veresiye` parçalı ödeme, `TouchNumpad` iyileştirmeleri, tek dokunuş hızlı ekleme + `Geri Al` toast, çoklu sekme `BroadcastChannel` uyarısı, `React.lazy` kod bölme, `archiveOldSales`, CSP ve WCAG 2.2 kontrast/erişilebilirlik iyileştirmeleri tamamlandı.
 - [x] **Doğrulama:** `npm test` (3 dosya, 20 test geçti), `npm run lint` (0 uyarı, 0 hata) ve `npm run build` (`tsc -b && vite build`, `dist/sw.js` 16 precache girdisi) başarıyla tamamlandı.
+
+---
+
+## 29 Aralık 2026 Hata Düzeltmeleri
+- [x] TL ve gram alanlarında `1.250` artık 1250 okunur (önceden 1,25 kaydediliyordu). `kg` alanında `1.250` yine 1,25 kg'dır.
+- [x] Rapor toplamları ve kasa sayımı arama kutusundan etkilenmez; arama yalnızca listeyi ve CSV'yi daraltır.
+- [x] Arşivleme iki adımlı: indirme kayıt silmez, yalnızca seçilen dosyada doğrulanan satışlar temizlenir. Arşiv geri yüklenebilir.
+- [x] Stoğu eksiye düşen ürün düzenlenebilir; dokunulmayan stok alanı kayıtlı stoğun üzerine yazılmaz.
+- [x] Yedek almak Ayarlar'daki kaydedilmemiş bilgileri silmez.
+- [x] **Doğrulama:** `npm test` (4 dosya, 25 test), `npm run lint` ve `npm run build` temiz.
