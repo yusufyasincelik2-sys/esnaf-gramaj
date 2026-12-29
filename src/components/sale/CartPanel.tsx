@@ -10,6 +10,7 @@ import {
   type SplitSecondLegMethod,
 } from '../../domain/money';
 import { formatDateTimeTr } from '../../utils/date';
+import { CustomerPicker } from '../credit/CustomerPicker';
 
 export function CartPanel(props: {
   cartItems: CartItem[];
@@ -38,7 +39,7 @@ export function CartPanel(props: {
     secondFinalKurus: number | null;
     error: string | null;
   };
-  creditNote: string;
+  customerId: string | null;
   cashGivenInput: string;
   cashChangeKurus: number | null;
   completing: boolean;
@@ -60,7 +61,8 @@ export function CartPanel(props: {
   onSplitCashChange: (v: string) => void;
   onSplitSecondLegChange: (m: SplitSecondLegMethod) => void;
   onPaymentMethodChange: (m: PaymentMethod) => void;
-  onCreditNoteChange: (v: string) => void;
+  onCustomerChange: (id: string | null) => void;
+  onErr: (t: string) => void;
   onCashGivenChange: (v: string) => void;
   onCompleteSale: () => void;
 }) {
@@ -85,7 +87,7 @@ export function CartPanel(props: {
     splitCashInput,
     splitSecondLeg,
     splitEval,
-    creditNote,
+    customerId,
     cashGivenInput,
     cashChangeKurus,
     completing,
@@ -107,18 +109,18 @@ export function CartPanel(props: {
     onSplitCashChange,
     onSplitSecondLegChange,
     onPaymentMethodChange,
-    onCreditNoteChange,
+    onCustomerChange,
+    onErr,
     onCashGivenChange,
     onCompleteSale,
   } = props;
 
-  const needsCreditNote =
+  const needsCustomer =
     (!splitOpen && paymentMethod === 'credit') || (splitOpen && splitSecondLeg === 'credit');
-  const creditNoteMissing = needsCreditNote && !creditNote.trim();
 
   const completeDisabled =
     completing ||
-    creditNoteMissing ||
+    (needsCustomer && !customerId) ||
     (splitOpen && (splitEval.cashFinalKurus === null || Boolean(splitEval.error)));
 
   return (
@@ -485,23 +487,16 @@ export function CartPanel(props: {
               </>
             )}
 
-            {needsCreditNote && (
-              <label className="field" style={{ marginBottom: 10 }}>
-                <span className="label">Müşteri Adı / Not (Veresiye) *</span>
-                <input
-                  className="input"
-                  placeholder="örn. Ahmet Bey (defter)"
-                  value={creditNote}
-                  onChange={e => onCreditNoteChange(e.target.value)}
-                  maxLength={60}
-                  required
-                />
-                {creditNoteMissing && (
-                  <div className="inline-err" role="alert" style={{ marginTop: 6 }}>
-                    Veresiye satışı tamamlamak için müşteri adı veya not girmelisiniz.
+            {needsCustomer && (
+              <div className="field" style={{ marginBottom: 10 }}>
+                <span className="label">Müşteri (Veresiye) *</span>
+                <CustomerPicker selectedId={customerId} onSelect={c => onCustomerChange(c?.id ?? null)} onErr={onErr} />
+                {!customerId && (
+                  <div className="muted small" style={{ marginTop: 6 }}>
+                    Veresiye satışı tamamlamak için müşteri seçin.
                   </div>
                 )}
-              </label>
+              </div>
             )}
 
             <button

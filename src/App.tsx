@@ -4,18 +4,19 @@ import { useRegisterSW } from 'virtual:pwa-register/react';
 import { ConfirmModal, type ConfirmOptions } from './components/ConfirmModal';
 import { db, type DraftCart } from './db';
 import { SalePage } from './pages/SalePage';
-import { isSaleCreditSale } from './services/saleService';
+import { isOpenUnassignedCredit, isSaleCreditSale } from './services/saleService';
 import { exportAndDownloadBackup } from './utils/backup';
 import { getBusinessDay } from './utils/date';
 
 const SalesPage = lazy(() => import('./pages/SalesPage').then(m => ({ default: m.SalesPage })));
 const ProductsPage = lazy(() => import('./pages/ProductsPage').then(m => ({ default: m.ProductsPage })));
+const CreditPage = lazy(() => import('./pages/CreditPage').then(m => ({ default: m.CreditPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then(m => ({ default: m.SettingsPage })));
 
-type Tab = 'sale' | 'sales' | 'products' | 'settings';
+type Tab = 'sale' | 'sales' | 'credit' | 'products' | 'settings';
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const TOAST_DURATION_MS = 5500;
-const VALID_TABS: readonly Tab[] = ['sale', 'sales', 'products', 'settings'];
+const VALID_TABS: readonly Tab[] = ['sale', 'sales', 'credit', 'products', 'settings'];
 
 function getInitialTab(): Tab {
   if (typeof window === 'undefined') return 'sale';
@@ -100,6 +101,16 @@ export default function App() {
   const salesCount = useLiveQuery(() => db.sales.count(), [], 0);
   const settings = useLiveQuery(() => db.settings.get('main'), [], undefined);
 
+  // Stay reachable after the option is turned off, as long as there are records to collect
+  const hasCreditRecords = useLiveQuery(
+    async () =>
+      (await db.customers.count()) > 0 ||
+      (await db.sales.where('paymentMethod').anyOf('credit', 'split').filter(isOpenUnassignedCredit).count()) > 0,
+    [],
+    false,
+  );
+  const showCredit = Boolean(settings?.creditEnabled) || hasCreditRecords;
+
   const activeCart = useMemo(() => allCarts.find(c => c.id === 'active'), [allCarts]);
   const parkedCarts = useMemo(
     () => allCarts.filter(c => c.id !== 'active' && c.items.length > 0).sort((a, b) => b.updatedAt - a.updatedAt),
@@ -117,15 +128,17 @@ export default function App() {
     0,
   );
 
-  const creditSalesSinceBackup = useLiveQuery(
+  const creditRecordsSinceBackup = useLiveQuery(
     async () => {
       if (!settings?.creditEnabled) return 0;
       const since = settings.lastBackupAt ?? 0;
-      return db.sales
+      const payments = await db.creditPayments.where('createdAt').above(since).count();
+      const creditSales = await db.sales
         .where('createdAt')
         .above(since)
         .filter(s => s.status !== 'cancelled' && isSaleCreditSale(s))
         .count();
+      return payments + creditSales;
     },
     [settings?.creditEnabled, settings?.lastBackupAt, salesCount],
     0,
@@ -195,12 +208,12 @@ export default function App() {
 
   const showBackupReminder = useMemo(() => {
     if (dismissedBackupReminder || !settings) return false;
-    if (settings.creditEnabled && creditSalesSinceBackup >= 5) return true;
+    if (settings.creditEnabled && creditRecordsSinceBackup >= 5) return true;
     if (!settings.lastBackupAt) {
       return salesCount >= 20 || firstDaysCount >= 3;
     }
     return nowTs - settings.lastBackupAt > SEVEN_DAYS_MS;
-  }, [dismissedBackupReminder, settings, creditSalesSinceBackup, salesCount, firstDaysCount, nowTs]);
+  }, [dismissedBackupReminder, settings, creditRecordsSinceBackup, salesCount, firstDaysCount, nowTs]);
 
   const quickBackup = async () => {
     try {
@@ -240,6 +253,16 @@ export default function App() {
           >
             Rapor & Geçmiş
           </button>
+          {showCredit && (
+            <button
+              type="button"
+              className={tab === 'credit' ? 'tab active' : 'tab'}
+              aria-current={tab === 'credit' ? 'page' : undefined}
+              onClick={() => switchTab('credit')}
+            >
+              Veresiye
+            </button>
+          )}
           <button
             type="button"
             className={tab === 'products' ? 'tab active' : 'tab'}
@@ -322,8 +345,8 @@ export default function App() {
       {showBackupReminder && (
         <div className="banner warn" role="status">
           <span>
-            {settings?.creditEnabled && creditSalesSinceBackup >= 5
-              ? `Son yedeklemeden bu yana ${creditSalesSinceBackup} yeni veresiye satışı yapıldı. Yedek almanız önerilir.`
+            {settings?.creditEnabled && creditRecordsSinceBackup >= 5
+              ? `Son yedeklemeden bu yana ${creditRecordsSinceBackup} yeni veresiye kaydı yapıldı. Yedek almanız önerilir.`
               : settings?.lastBackupAt
                 ? 'Son yedeklemenin üzerinden 7 günden fazla geçti. Veri güvenliği için yedek almanız önerilir.'
                 : 'Henüz yedek almadınız. Verilerinizi korumak için yedek indirmeniz önerilir.'}
@@ -353,6 +376,9 @@ export default function App() {
           <Suspense fallback={<div className="panel">Yükleniyor...</div>}>
             {tab === 'sales' && (
               <SalesPage settings={settings} onOk={showOk} onErr={showErr} askConfirm={askConfirm} />
+            )}
+            {tab === 'credit' && (
+              <CreditPage settings={settings} onOk={showOk} onErr={showErr} askConfirm={askConfirm} />
             )}
             {tab === 'products' && (
               <ProductsPage
@@ -401,6 +427,16 @@ export default function App() {
         >
           Rapor
         </button>
+        {showCredit && (
+          <button
+            type="button"
+            className={tab === 'credit' ? 'bnav-btn active' : 'bnav-btn'}
+            aria-current={tab === 'credit' ? 'page' : undefined}
+            onClick={() => switchTab('credit')}
+          >
+            Veresiye
+          </button>
+        )}
         <button
           type="button"
           className={tab === 'products' ? 'bnav-btn active' : 'bnav-btn'}

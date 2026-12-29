@@ -641,7 +641,7 @@ input[type="checkbox"]:focus-visible, .color-input:focus-visible {
   .fav-strip-items { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
   .mobile-only-inline { display: inline-flex; }
   .bottom-nav {
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+    display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px;
     position: fixed; bottom: 0; left: 0; right: 0; z-index: 40;
     background: #fff; border-top: 2px solid var(--line); padding: 6px 8px;
   }
@@ -727,3 +727,18 @@ input[type="checkbox"]:focus-visible, .color-input:focus-visible {
   margin-bottom: 12px; padding: 12px; border-radius: 10px;
   background: #f8fbf9; border: 1px solid #d5e4d8;
 }
+
+/* Customer credit ledger */
+.customer-picker .customer-options { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.customer-selected {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--green-soft);
+}
+.customer-name-btn {
+  border: 0; background: transparent; padding: 0; text-align: left;
+  font-weight: 800; color: var(--green-dark); text-decoration: underline; text-underline-offset: 3px;
+}
+.balance { font-size: 20px; font-weight: 800; color: var(--ink); white-space: nowrap; }
+.balance.owes { color: var(--danger); }
+.balance.in-credit { color: var(--green); }
+.balance-caption { font-size: 13px; color: var(--muted); font-weight: 600; }

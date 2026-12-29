@@ -414,7 +414,7 @@ function SettingsForm(props: {
                 );
               }}
             />
-            <span>Veresiye (Deftere) ödeme seçeneğini aç (cari defter değildir, düzenli yedek gerekir)</span>
+            <span>Veresiye defterini aç (müşteri borcu ve tahsilat takibi, düzenli yedek gerekir)</span>
           </label>
 
           <label className="check">

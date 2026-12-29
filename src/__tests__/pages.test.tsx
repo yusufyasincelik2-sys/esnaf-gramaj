@@ -4,10 +4,12 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultSettings, db, ensureDefaults, type CartItem, type Product, type Sale } from '../db';
+import { CreditPage } from '../pages/CreditPage';
 import { ProductsPage } from '../pages/ProductsPage';
 import { SalesPage } from '../pages/SalesPage';
 import { SettingsPage } from '../pages/SettingsPage';
 import { getBusinessDay } from '../utils/date';
+import { whatsAppPhone } from '../utils/phone';
 
 const handlers = () => ({ onOk: vi.fn(), onErr: vi.fn(), askConfirm: vi.fn() });
 
@@ -120,5 +122,31 @@ describe('SettingsPage', () => {
 
     rerender(<SettingsPage {...h} stats={stats} settings={{ ...settings, businessName: 'Yedekten Gelen' }} />);
     expect(screen.getByLabelText(/İşletme adı/)).toHaveValue('Yedekten Gelen');
+  });
+});
+
+describe('CreditPage', () => {
+  it('assigns an older credit to a new customer and takes a partial payment', async () => {
+    await db.sales.add({ ...cashSale(1, 'Kaşar', 50_000), paymentMethod: 'credit', creditNote: 'Ahmet' });
+    const h = handlers();
+    render(<CreditPage {...h} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Müşteriye Bağla' }));
+    fireEvent.click(await screen.findByRole('button', { name: '+ Yeni müşteri: Ahmet' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Ahmet' }));
+    await waitFor(() => expect(screen.queryByText('Müşterisi Seçilmemiş Veresiyeler')).not.toBeInTheDocument());
+
+    fireEvent.change(await screen.findByLabelText('Tutar (TL)'), { target: { value: '200' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tahsilatı Kaydet' }));
+    expect(await screen.findByText('300,00 TL')).toBeInTheDocument();
+    expect(h.onErr).not.toHaveBeenCalled();
+    expect(await db.creditPayments.toArray()).toMatchObject([{ amountKurus: 20_000, method: 'cash' }]);
+  });
+
+  it('formats Turkish mobile numbers for WhatsApp and ignores anything else', () => {
+    expect(whatsAppPhone('0555 123 45 67')).toBe('905551234567');
+    expect(whatsAppPhone('+90 555 123 45 67')).toBe('905551234567');
+    expect(whatsAppPhone('0212 123 45 67')).toBe('');
+    expect(whatsAppPhone(undefined)).toBe('');
   });
 });

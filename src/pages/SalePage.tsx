@@ -100,7 +100,7 @@ export function SalePage(props: {
   const [splitOpen, setSplitOpen] = useState(false);
   const [splitCashInput, setSplitCashInput] = useState('');
   const [splitSecondLeg, setSplitSecondLeg] = useState<SplitSecondLegMethod>('card');
-  const [creditNote, setCreditNote] = useState('');
+  const [customerId, setCustomerId] = useState<string | null>(null);
   const [customOpen, setCustomOpen] = useState(false);
   const [customName, setCustomName] = useState('');
   const [customTlInput, setCustomTlInput] = useState('');
@@ -185,7 +185,7 @@ export function SalePage(props: {
     setSplitOpen(false);
     setSplitCashInput('');
     setSplitSecondLeg('card');
-    setCreditNote('');
+    setCustomerId(null);
   };
 
   const handleQtyModeChange = (nextMode: QtyMode) => {
@@ -524,7 +524,7 @@ export function SalePage(props: {
         ...(splitOpen && calc.splitEval.cashRawKurus !== null
           ? { splitCashKurus: calc.splitEval.cashRawKurus, splitSecondLeg }
           : {}),
-        ...(creditNote.trim() ? { creditNote: creditNote.trim() } : {}),
+        ...(customerId ? { customerId } : {}),
       });
       setLastReceiptSale(sale);
       resetTransientPaymentState();
@@ -689,7 +689,7 @@ export function SalePage(props: {
             splitCashInput={splitCashInput}
             splitSecondLeg={splitSecondLeg}
             splitEval={calc.splitEval}
-            creditNote={creditNote}
+            customerId={customerId}
             cashGivenInput={cashGivenInput}
             cashChangeKurus={calc.cashChangeKurus}
             completing={completing}
@@ -718,7 +718,8 @@ export function SalePage(props: {
               setPaymentMethod(pm);
               if (pm !== 'cash') setCashGivenInput('');
             }}
-            onCreditNoteChange={setCreditNote}
+            onCustomerChange={setCustomerId}
+            onErr={onErr}
             onCashGivenChange={setCashGivenInput}
             onCompleteSale={() => void executeCompleteSale(false)}
           />
