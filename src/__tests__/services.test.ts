@@ -18,10 +18,11 @@ import {
 } from '../services/productService';
 import { cancelSale, completeSale, settleCreditSale } from '../services/saleService';
 import { applyStockMovement } from '../services/stockService';
-import { archiveOldSales } from '../utils/archive';
+import { exportSalesArchive, pruneArchivedSales, restoreSalesArchive } from '../utils/archive';
 import { restoreBackupWithSafety } from '../utils/backup';
 import { parseAndMigrateBackupStrict } from '../utils/backupValidator';
 import { getBusinessDay, shiftDay } from '../utils/date';
+import { downloadBlob } from '../utils/download';
 
 vi.mock('../utils/download', async importOriginal => {
   const actual = await importOriginal<typeof import('../utils/download')>();
@@ -392,7 +393,7 @@ describe('IndexedDB Services (BUG-03, BUG-04, BUG-08, BUG-09)', () => {
     expect(tpl.addedProducts).toBeGreaterThan(0);
   });
 
-  it('archives old settled sales while keeping unsettled credit and recent 30 days', async () => {
+  it('archives old sales only after the saved file is verified, and restores them', async () => {
     const today = getBusinessDay(Date.now(), 0);
     const oldDay = shiftDay(today, -400);
     const recentDay = shiftDay(today, -10);
@@ -447,11 +448,46 @@ describe('IndexedDB Services (BUG-03, BUG-04, BUG-08, BUG-09)', () => {
       },
     ]);
 
-    const res = await archiveOldSales(365);
-    expect(res.archivedSalesCount).toBe(1);
+    await db.stockMovements.bulkPut(
+      ['s-old-cash', 's-old-open-credit'].map(saleId => ({
+        id: `sm-${saleId}`,
+        productId: 'p-1',
+        productNameSnapshot: 'Elma',
+        type: 'sale' as const,
+        quantityDelta: -100,
+        unit: 'g' as const,
+        saleId,
+        createdAt: oldTs,
+      })),
+    );
+
+    const res = await exportSalesArchive(365);
+    expect(res.salesCount).toBe(1);
+    // Downloading alone must never delete anything
+    expect(await db.sales.count()).toBe(3);
+
+    const archiveText = await vi.mocked(downloadBlob).mock.lastCall![0].text();
+    await expect(pruneArchivedSales('{"app":"esnaf-gramaj"}')).rejects.toThrow('arşivi değil');
+    await expect(pruneArchivedSales(archiveText.slice(0, -20))).rejects.toThrow();
+    const missingRow = JSON.stringify({ ...JSON.parse(archiveText), sales: [] });
+    await expect(pruneArchivedSales(missingRow)).rejects.toThrow('kayıt sayısı');
+    expect(await db.sales.count()).toBe(3);
+
+    // A sale changed after the export is not covered by the file, so it stays
+    await db.sales.update('s-old-cash', { status: 'cancelled' });
+    expect(await pruneArchivedSales(archiveText)).toEqual({ removedSales: 0, keptSales: 1 });
+    await db.sales.update('s-old-cash', { status: 'completed' });
+
+    expect(await pruneArchivedSales(archiveText)).toEqual({ removedSales: 1, keptSales: 0 });
     expect(await db.sales.get('s-old-cash')).toBeUndefined();
     expect(await db.sales.get('s-old-open-credit')).toBeDefined();
     expect(await db.sales.get('s-recent')).toBeDefined();
+    expect(await db.stockMovements.toCollection().primaryKeys()).toEqual(['sm-s-old-open-credit']);
+
+    expect(await restoreSalesArchive(archiveText)).toEqual({ restoredSales: 1, skippedSales: 0 });
+    expect(await db.sales.get('s-old-cash')).toMatchObject({ totalKurus: 1000, businessDay: oldDay });
+    expect(await db.stockMovements.count()).toBe(2);
+    expect(await restoreSalesArchive(archiveText)).toEqual({ restoredSales: 0, skippedSales: 1 });
   });
 
   it('re-seeds counters when restoring a v4 backup', async () => {

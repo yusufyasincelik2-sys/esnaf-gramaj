@@ -293,7 +293,9 @@ function normalizeCounter(raw: unknown): CounterEntry {
   };
 }
 
-export function parseAndMigrateBackupStrict(rawText: string): BackupPayload {
+export const ARCHIVE_APP_ID = 'esnaf-gramaj-archive';
+
+function parseSafeJson(rawText: string): unknown {
   if (rawText.length > MAX_BACKUP_BYTES) {
     throw new Error('Yedek dosyası çok büyük (64 MB sınırı aşıldı).');
   }
@@ -312,9 +314,45 @@ export function parseAndMigrateBackupStrict(rawText: string): BackupPayload {
   }
 
   assertSafeJsonDepth(parsed);
+  return parsed;
+}
+
+export interface ArchivePayload {
+  sales: Sale[];
+  stockMovements: StockMovement[];
+  /** Records exactly as written in the file, for comparing with the stored ones. */
+  rawSales: Array<{ id: string }>;
+  rawStockMovements: Array<{ id: string }>;
+}
+
+export function parseArchiveStrict(rawText: string): ArchivePayload {
+  const parsed = parseSafeJson(rawText);
+  if (!isRecord(parsed) || parsed.app !== ARCHIVE_APP_ID) {
+    throw new Error('Bu dosya Esnaf Gramaj arşivi değil.');
+  }
+  const { sales, stockMovements } = parsed;
+  if (!Array.isArray(sales) || !Array.isArray(stockMovements)) {
+    throw new Error('Arşiv dosyası eksik veya bozuk.');
+  }
+  if (sales.length !== parsed.salesCount || stockMovements.length !== parsed.movementsCount) {
+    throw new Error('Arşiv dosyasındaki kayıt sayısı tutmuyor, dosya eksik olabilir.');
+  }
+  return {
+    sales: sales.map(normalizeSale),
+    stockMovements: stockMovements.map(normalizeStockMovement),
+    rawSales: sales,
+    rawStockMovements: stockMovements,
+  };
+}
+
+export function parseAndMigrateBackupStrict(rawText: string): BackupPayload {
+  const parsed = parseSafeJson(rawText);
 
   if (!isRecord(parsed)) {
     throw new Error('Yedek dosyası geçersiz.');
+  }
+  if (parsed.app === ARCHIVE_APP_ID) {
+    throw new Error('Bu bir arşiv dosyası. "Arşivi Geri Yükle" düğmesini kullanın.');
   }
   if (parsed.app !== 'esnaf-gramaj') {
     throw new Error('Bu dosya Esnaf Gramaj yedeği değil.');

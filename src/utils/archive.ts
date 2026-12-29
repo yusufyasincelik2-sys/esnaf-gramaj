@@ -1,68 +1,112 @@
-import { db } from '../db';
+import { db, type Sale, type Settings, type StockMovement } from '../db';
 import { isSaleCreditSale } from '../services/saleService';
+import { ARCHIVE_APP_ID, parseArchiveStrict } from './backupValidator';
 import { getBusinessDay, shiftDay } from './date';
 import { downloadBlob } from './download';
 
 const KEEP_RECENT_DAYS = 30;
 
+function isArchivable(sale: Sale, settings: Settings | undefined, now: number, days: number): boolean {
+  const cutoffDay = shiftDay(getBusinessDay(now, settings?.dayStartHour ?? 0), -days);
+  if (sale.businessDay >= cutoffDay) return false;
+  // Open (unsettled) credit must stay in the active database
+  return sale.status === 'cancelled' || !isSaleCreditSale(sale) || Boolean(sale.creditSettledAt);
+}
+
 /**
- * Archive sales older than `olderThanDays` (minimum 30 days kept).
- * NEVER archives unsettled credit sales or their linked stockMovements, and never deletes counters.
+ * Step 1: download sales older than `olderThanDays` (minimum 30 days kept) as an archive file.
+ * Deletes nothing: a browser cannot tell whether the download really reached the disk.
  */
-export async function archiveOldSales(olderThanDays = 365): Promise<{
-  archivedSalesCount: number;
-  archivedMovementsCount: number;
+export async function exportSalesArchive(olderThanDays = 365): Promise<{
+  salesCount: number;
   filename: string | null;
 }> {
-  const safeDays = Math.max(KEEP_RECENT_DAYS, olderThanDays);
+  const days = Math.max(KEEP_RECENT_DAYS, olderThanDays);
   const now = Date.now();
   const settings = await db.settings.get('main');
-  const todayDay = getBusinessDay(now, settings?.dayStartHour ?? 0);
-  const cutoffDay = shiftDay(todayDay, -safeDays);
+  const cutoffDay = shiftDay(getBusinessDay(now, settings?.dayStartHour ?? 0), -days);
 
-  const candidateSales = await db.sales.where('businessDay').below(cutoffDay).toArray();
-  // Exclude any open (unsettled) non-cancelled credit sale
-  const archivableSales = candidateSales.filter(s => {
-    if (s.status !== 'cancelled' && isSaleCreditSale(s) && !s.creditSettledAt) {
-      return false;
-    }
-    return true;
-  });
+  const candidates = await db.sales.where('businessDay').below(cutoffDay).toArray();
+  const sales = candidates.filter(s => isArchivable(s, settings, now, days));
+  if (sales.length === 0) return { salesCount: 0, filename: null };
 
-  if (archivableSales.length === 0) {
-    return { archivedSalesCount: 0, archivedMovementsCount: 0, filename: null };
-  }
-
-  const archivableSaleIds = new Set(archivableSales.map(s => s.id));
-  const cutoffMs = now - safeDays * 86_400_000;
-  const candidateMovements = await db.stockMovements.where('createdAt').below(cutoffMs).toArray();
-  // Keep any movement linked to an active (non-archived) sale
-  const archivableMovements = candidateMovements.filter(m => !m.saleId || archivableSaleIds.has(m.saleId));
-
-  const payload = {
-    app: 'esnaf-gramaj-archive',
-    archivedAt: now,
-    cutoffDay,
-    salesCount: archivableSales.length,
-    movementsCount: archivableMovements.length,
-    sales: archivableSales,
-    stockMovements: archivableMovements,
-  };
+  const saleIds = new Set(sales.map(s => s.id));
+  const cutoffMs = now - days * 86_400_000;
+  const oldMovements = await db.stockMovements.where('createdAt').below(cutoffMs).toArray();
+  const linkedMovements = await db.stockMovements.where('saleId').anyOf([...saleIds]).toArray();
+  const movements = new Map<string, StockMovement>();
+  for (const m of oldMovements) if (!m.saleId) movements.set(m.id, m);
+  for (const m of linkedMovements) movements.set(m.id, m);
 
   const filename = `esnaf-arsiv-${cutoffDay}.json`;
-  const blob = new Blob([JSON.stringify(payload)], { type: 'application/json;charset=utf-8' });
-  downloadBlob(blob, filename);
+  const payload = {
+    app: ARCHIVE_APP_ID,
+    archivedAt: now,
+    cutoffDay,
+    salesCount: sales.length,
+    movementsCount: movements.size,
+    sales,
+    stockMovements: [...movements.values()],
+  };
+  downloadBlob(new Blob([JSON.stringify(payload)], { type: 'application/json;charset=utf-8' }), filename);
+  return { salesCount: sales.length, filename };
+}
 
-  await db.transaction('rw', [db.sales, db.stockMovements], async () => {
-    await db.sales.bulkDelete(archivableSales.map(s => s.id));
-    if (archivableMovements.length > 0) {
-      await db.stockMovements.bulkDelete(archivableMovements.map(m => m.id));
-    }
+/**
+ * Step 2: remove from the active database only the records that the given archive file really contains.
+ * A record that differs from its copy in the file, or is no longer archivable, is kept.
+ */
+export async function pruneArchivedSales(archiveText: string): Promise<{ removedSales: number; keptSales: number }> {
+  const { rawSales, rawStockMovements } = parseArchiveStrict(archiveText);
+  const now = Date.now();
+  let removedSales = 0;
+
+  await db.transaction('rw', [db.sales, db.stockMovements, db.settings], async () => {
+    const settings = await db.settings.get('main');
+    const saleCopies = new Map(rawSales.map(s => [s.id, JSON.stringify(s)]));
+    const storedSales = (await db.sales.bulkGet([...saleCopies.keys()])).filter(s => s !== undefined);
+    const saleIds = new Set(
+      storedSales
+        .filter(s => isArchivable(s, settings, now, KEEP_RECENT_DAYS) && JSON.stringify(s) === saleCopies.get(s.id))
+        .map(s => s.id),
+    );
+
+    const movementCopies = new Map(rawStockMovements.map(m => [m.id, JSON.stringify(m)]));
+    const storedMovements = (await db.stockMovements.bulkGet([...movementCopies.keys()])).filter(m => m !== undefined);
+    const movementIds = storedMovements
+      .filter(m => (!m.saleId || saleIds.has(m.saleId)) && JSON.stringify(m) === movementCopies.get(m.id))
+      .map(m => m.id);
+
+    await db.sales.bulkDelete([...saleIds]);
+    await db.stockMovements.bulkDelete(movementIds);
+    removedSales = saleIds.size;
   });
 
-  return {
-    archivedSalesCount: archivableSales.length,
-    archivedMovementsCount: archivableMovements.length,
-    filename,
-  };
+  return { removedSales, keptSales: rawSales.length - removedSales };
+}
+
+/** Bring archived records back. Existing records win; stock quantities are not touched. */
+export async function restoreSalesArchive(archiveText: string): Promise<{ restoredSales: number; skippedSales: number }> {
+  const { sales, stockMovements } = parseArchiveStrict(archiveText);
+  let restoredSales = 0;
+
+  await db.transaction('rw', [db.sales, db.stockMovements], async () => {
+    const existingIds = new Set(await db.sales.where('id').anyOf(sales.map(s => s.id)).primaryKeys());
+    const usedNos = new Set(
+      (await db.sales.where('saleNo').anyOf(sales.map(s => s.saleNo)).toArray()).map(s => s.saleNo),
+    );
+    const missing = sales.filter(s => !existingIds.has(s.id) && !usedNos.has(s.saleNo));
+    await db.sales.bulkAdd(missing);
+    restoredSales = missing.length;
+
+    const availableSaleIds = new Set([...existingIds, ...missing.map(s => s.id)]);
+    const existingMovementIds = new Set(
+      await db.stockMovements.where('id').anyOf(stockMovements.map(m => m.id)).primaryKeys(),
+    );
+    await db.stockMovements.bulkAdd(
+      stockMovements.filter(m => !existingMovementIds.has(m.id) && (!m.saleId || availableSaleIds.has(m.saleId))),
+    );
+  });
+
+  return { restoredSales, skippedSales: sales.length - restoredSales };
 }

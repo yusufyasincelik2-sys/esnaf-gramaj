@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ConfirmOptions } from '../components/ConfirmModal';
 import { db, DEFAULT_QUICK_WEIGHTS, DEFAULT_TARE_PRESETS, type Settings } from '../db';
 import type { CashRoundingMode } from '../domain/money';
-import { archiveOldSales } from '../utils/archive';
+import { exportSalesArchive, pruneArchivedSales, restoreSalesArchive } from '../utils/archive';
 import {
   exportAndDownloadBackup,
   parseAndMigrateBackupStrict,
@@ -64,6 +64,8 @@ function SettingsForm(props: {
     persisted: null,
   });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pruneInputRef = useRef<HTMLInputElement | null>(null);
+  const archiveRestoreInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -229,30 +231,55 @@ function SettingsForm(props: {
     await proceedParse();
   };
 
-  const handleArchiveOld = () => {
-    askConfirm(
-      {
-        title: 'Eski Kayıtları Arşivle (Yıl Kapatma)',
-        message:
-          '365 günden eski tamamlanmış/iptal edilmiş satışlar ayrı bir arşiv dosyası olarak indirilecek ve aktif veritabanından temizlenecektir.\n\nAçık (tahsil edilmemiş) veresiyeler, son 30 günün satışları ve sayaçlar kesinlikle korunur. Devam edilsin mi?',
-        confirmLabel: 'Arşivle ve İndir',
-      },
-      async () => {
-        setArchiving(true);
-        try {
-          const res = await archiveOldSales(365);
-          if (res.archivedSalesCount === 0) {
-            onOk('365 günden eski arşivlenecek satış kaydı bulunamadı.');
-          } else {
-            onOk(`${res.archivedSalesCount} satış arşivlendi (${res.filename}).`);
-          }
-        } catch (err) {
-          onErr(err instanceof Error ? err.message : 'Arşivleme başarısız.');
-        } finally {
-          setArchiving(false);
-        }
-      },
-    );
+  const handleArchiveExport = async () => {
+    setArchiving(true);
+    try {
+      const res = await exportSalesArchive(365);
+      if (res.salesCount === 0) {
+        onOk('365 günden eski arşivlenecek satış kaydı bulunamadı.');
+        return;
+      }
+      askConfirm(
+        {
+          title: 'Arşiv Dosyasını Doğrula',
+          message:
+            `${res.salesCount} eski satış için arşiv dosyası indiriliyor: ${res.filename}\n\n` +
+            'Henüz hiçbir kayıt silinmedi. İndirme bitince dosyayı seçin; yalnızca dosyada bulunduğu doğrulanan satışlar uygulamadan temizlenir. Açık veresiyeler korunur.',
+          confirmLabel: 'Dosyayı Seç ve Temizle',
+          cancelLabel: 'Şimdi Değil',
+        },
+        () => pruneInputRef.current?.click(),
+      );
+    } catch (err) {
+      onErr(err instanceof Error ? err.message : 'Arşivleme başarısız.');
+    } finally {
+      setArchiving(false);
+    }
+  };
+
+  const handleArchiveFile = async (e: React.ChangeEvent<HTMLInputElement>, action: 'prune' | 'restore') => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setArchiving(true);
+    try {
+      const text = await file.text();
+      if (action === 'prune') {
+        const { removedSales, keptSales } = await pruneArchivedSales(text);
+        onOk(
+          `${removedSales} satış doğrulandı ve temizlendi.${keptSales > 0 ? ` ${keptSales} kayıt temizlenmedi.` : ''} Arşiv dosyasını saklayın.`,
+        );
+      } else {
+        const { restoredSales, skippedSales } = await restoreSalesArchive(text);
+        onOk(
+          `${restoredSales} satış arşivden geri yüklendi.${skippedSales > 0 ? ` ${skippedSales} kayıt zaten vardı, atlandı.` : ''}`,
+        );
+      }
+    } catch (err) {
+      onErr(err instanceof Error ? err.message : 'Arşiv dosyası işlenemedi.');
+    } finally {
+      setArchiving(false);
+    }
   };
 
   return (
@@ -480,13 +507,32 @@ function SettingsForm(props: {
             {restoring ? 'Geri Yükleniyor...' : 'Yedekten Geri Yükle (.json)'}
           </button>
 
+          <input
+            ref={pruneInputRef}
+            type="file"
+            accept=".json,application/json"
+            aria-label="Temizlenecek arşiv dosyası"
+            style={{ display: 'none' }}
+            onChange={e => void handleArchiveFile(e, 'prune')}
+          />
+          <input
+            ref={archiveRestoreInputRef}
+            type="file"
+            accept=".json,application/json"
+            aria-label="Geri yüklenecek arşiv dosyası"
+            style={{ display: 'none' }}
+            onChange={e => void handleArchiveFile(e, 'restore')}
+          />
+          <button type="button" className="btn" onClick={() => void handleArchiveExport()} disabled={archiving}>
+            {archiving ? 'İşleniyor...' : 'Eski Satışları Arşivle (365+ gün)'}
+          </button>
           <button
             type="button"
             className="btn"
-            onClick={handleArchiveOld}
+            onClick={() => archiveRestoreInputRef.current?.click()}
             disabled={archiving}
           >
-            {archiving ? 'Arşivleniyor...' : 'Eski Satışları Arşivle (365+ gün)'}
+            Arşivi Geri Yükle (.json)
           </button>
         </div>
 
