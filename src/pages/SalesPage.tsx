@@ -148,9 +148,10 @@ export function SalesPage(props: {
     return total;
   }, [wasteMovements, dayStartHour, effectiveRange.from, effectiveRange.to]);
 
+  // Totals and cash count cover the whole period; the search box only narrows the list below.
   const summary = useMemo(
-    () => summarizeSales(filteredSales, effectiveRange, settings?.estimatedVatPercent ?? 0),
-    [filteredSales, effectiveRange, settings?.estimatedVatPercent],
+    () => summarizeSales(rangeSales, effectiveRange, settings?.estimatedVatPercent ?? 0),
+    [rangeSales, effectiveRange, settings?.estimatedVatPercent],
   );
 
   const cashCountResult = useMemo(() => {
