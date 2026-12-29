@@ -53,6 +53,7 @@ export function ProductsPage(props: {
   const [isActive, setIsActive] = useState(true);
   const [trackStock, setTrackStock] = useState(false);
   const [stockQtyInput, setStockQtyInput] = useState('');
+  const [loadedStock, setLoadedStock] = useState<{ input: string; isPiece: boolean } | null>(null);
   const [minStockQtyInput, setMinStockQtyInput] = useState('');
   const [filter, setFilter] = useState('');
   const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
@@ -90,6 +91,7 @@ export function ProductsPage(props: {
     setIsActive(true);
     setTrackStock(false);
     setStockQtyInput('');
+    setLoadedStock(null);
     setMinStockQtyInput('');
     const firstNonSystem = categories.find(c => !c.isSystem) ?? categories[0];
     setCategoryId(firstNonSystem?.id ?? '');
@@ -107,11 +109,14 @@ export function ProductsPage(props: {
     setIsFavorite(p.isFavorite);
     setIsActive(p.isActive);
     setTrackStock(p.trackStock);
-    if (p.priceUnit === 'piece') {
-      setStockQtyInput(p.stockQty !== undefined ? String(p.stockQty) : '');
+    const isPiece = p.priceUnit === 'piece';
+    const stockText =
+      p.stockQty === undefined ? '' : isPiece ? String(p.stockQty) : toEditableGramInput(p.stockQty);
+    setStockQtyInput(stockText);
+    setLoadedStock({ input: stockText, isPiece });
+    if (isPiece) {
       setMinStockQtyInput(p.minStockQty !== undefined ? String(p.minStockQty) : '');
     } else {
-      setStockQtyInput(p.stockQty !== undefined ? toEditableGramInput(p.stockQty) : '');
       setMinStockQtyInput(p.minStockQty !== undefined ? toEditableGramInput(p.minStockQty) : '');
     }
   };
@@ -155,19 +160,29 @@ export function ProductsPage(props: {
     let stockQty: number | undefined;
     let minStockQty: number | undefined;
     if (trackStock) {
+      // An untouched stock field is not sent: the saved quantity may be negative or have changed since loading.
+      const stockUntouched =
+        editingId !== null &&
+        loadedStock !== null &&
+        loadedStock.isPiece === (priceUnit === 'piece') &&
+        loadedStock.input === stockQtyInput;
       if (priceUnit === 'piece') {
-        const sq = stockQtyInput.trim() ? Number(stockQtyInput.trim()) : 0;
-        if (!Number.isInteger(sq) || sq < 0) { onErr('Stok adedi 0 veya pozitif tam sayı olmalıdır.'); return; }
-        stockQty = sq;
+        if (!stockUntouched) {
+          const sq = stockQtyInput.trim() ? Number(stockQtyInput.trim()) : 0;
+          if (!Number.isInteger(sq) || sq < 0) { onErr('Stok adedi 0 veya pozitif tam sayı olmalıdır.'); return; }
+          stockQty = sq;
+        }
         if (minStockQtyInput.trim()) {
           const mq = Number(minStockQtyInput.trim());
           if (!Number.isInteger(mq) || mq < 0) { onErr('Kritik stok adedi 0 veya pozitif tam sayı olmalıdır.'); return; }
           minStockQty = mq;
         }
       } else {
-        const sq = parseTareInput(stockQtyInput);
-        if (sq === null) { onErr('Stok gramajı geçersiz.'); return; }
-        stockQty = sq;
+        if (!stockUntouched) {
+          const sq = parseTareInput(stockQtyInput);
+          if (sq === null) { onErr('Stok gramajı geçersiz.'); return; }
+          stockQty = sq;
+        }
         if (minStockQtyInput.trim()) {
           const mq = parseTareInput(minStockQtyInput);
           if (mq === null) { onErr('Kritik stok gramajı geçersiz.'); return; }

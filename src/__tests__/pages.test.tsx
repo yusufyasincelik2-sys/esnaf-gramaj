@@ -3,7 +3,8 @@ import 'fake-indexeddb/auto';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { db, ensureDefaults, type CartItem, type Sale } from '../db';
+import { createDefaultSettings, db, ensureDefaults, type CartItem, type Product, type Sale } from '../db';
+import { ProductsPage } from '../pages/ProductsPage';
 import { SalesPage } from '../pages/SalesPage';
 import { getBusinessDay } from '../utils/date';
 
@@ -57,5 +58,50 @@ describe('SalesPage', () => {
     fireEvent.change(screen.getByLabelText(/müşteri notu ara/), { target: { value: 'sucuk' } });
     await waitFor(() => expect(screen.getByText('1 kayıt')).toBeInTheDocument());
     expect(totals()).toContain('790,00 TL');
+  });
+});
+
+describe('ProductsPage', () => {
+  const product: Product = {
+    id: 'p-neg',
+    categoryId: 'cat-diger',
+    name: 'Beyaz Peynir',
+    unitPrice10k: 2_800_000,
+    priceUnit: 'kg',
+    isFavorite: false,
+    isActive: true,
+    sortOrder: 1,
+    trackStock: true,
+    stockQty: -5055,
+    createdAt: 1,
+    updatedAt: 1,
+  };
+
+  async function openEditor() {
+    await db.products.put(product);
+    const h = handlers();
+    render(<ProductsPage {...h} settings={{ ...createDefaultSettings(), stockEnabled: true }} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Düzenle/ }));
+    return h;
+  }
+
+  it('updates the price of a product whose stock is negative, leaving stock as it is', async () => {
+    const h = await openEditor();
+    expect(screen.getByLabelText(/Mevcut stok/)).toHaveValue('-505,5');
+    // A sale made while the form is open must not be overwritten either.
+    await db.products.update('p-neg', { stockQty: -6000 });
+    fireEvent.change(screen.getByLabelText(/Satış fiyatı/), { target: { value: '300' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+    await waitFor(() => expect(h.onOk).toHaveBeenCalled());
+    expect(h.onErr).not.toHaveBeenCalled();
+    expect(await db.products.get('p-neg')).toMatchObject({ unitPrice10k: 3_000_000, stockQty: -6000 });
+    expect(await db.stockMovements.count()).toBe(0);
+  });
+
+  it('still rejects a negative stock value typed by hand', async () => {
+    const h = await openEditor();
+    fireEvent.change(screen.getByLabelText(/Mevcut stok/), { target: { value: '-20' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+    await waitFor(() => expect(h.onErr).toHaveBeenCalledWith('Stok gramajı geçersiz.'));
   });
 });

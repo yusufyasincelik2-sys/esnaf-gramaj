@@ -186,9 +186,8 @@ export function toEditablePriceInput(price10k: number): string {
 export function toEditableGramInput(gramTenths: number): string {
   const safe = Math.trunc(gramTenths);
   if (safe % 10 === 0) return String(safe / 10);
-  const intPart = Math.floor(safe / 10);
-  const dec = Math.abs(safe % 10);
-  return `${intPart},${dec}`;
+  const abs = Math.abs(safe);
+  return `${safe < 0 ? '-' : ''}${Math.floor(abs / 10)},${abs % 10}`;
 }
 
 /** Editable kg string WITHOUT thousands separators (for <input> values). */
