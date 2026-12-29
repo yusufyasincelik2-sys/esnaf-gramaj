@@ -32,3 +32,11 @@ Bu dosya projede alınan teknik/ürün kararlarını sabitler. Farklı AI'lar ay
 - Değişiklik sonrası doğrulama: `npm run build`
 - Kritik hesaplama değişikliklerinde senaryo testi çalıştır
 - Bir AI'dan diğerine geçerken `TODO.md` handoff formatı kullanılır
+
+## 6) Veresiye defteri
+- Veresiye satışta müşteri seçimi zorunludur (kime ait olduğu bilinmeyen borç takip edilemez)
+- Bakiye saklanmaz; `veresiye satışlar − iptal edilmemiş tahsilatlar` olarak hesaplanır
+- Tahsilat silinmez, iptal edilir; borçtan fazla tahsilat girilemez
+- Tahsilat alındığı günün kasasına girer, ciroya eklenmez
+- Müşteriye bağlı veresiye satışlar arşivlenmez (bakiye bunlardan hesaplanır)
+- Eski notlu veresiyeler otomatik bağlanmaz; müşteriyi kullanıcı seçer

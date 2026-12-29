@@ -81,3 +81,10 @@ Kalan riskler:
 - [x] Stoğu eksiye düşen ürün düzenlenebilir; dokunulmayan stok alanı kayıtlı stoğun üzerine yazılmaz.
 - [x] Yedek almak Ayarlar'daki kaydedilmemiş bilgileri silmez.
 - [x] **Doğrulama:** `npm test` (4 dosya, 25 test), `npm run lint` ve `npm run build` temiz.
+
+## Veresiye Defteri (29 Aralık 2026)
+- [x] Müşteri kaydı, kısmi tahsilat, tahsilat iptali, satışı başka müşteriye taşıma (`EsnafDB` v6: `customers`, `creditPayments`).
+- [x] Veresiye ekranı, satışta müşteri seçimi, eski veresiyeleri eşleştirme, WhatsApp borç bildirimi.
+- [x] Rapor, CSV, fiş ve yedekleme (yedek sürümü 6; eski yedekler yüklenir, yeni yedekler eski sürümde açılmaz).
+- [x] **Doğrulama:** `npm test` (5 dosya, 37 test), `npm run lint` ve `npm run build` temiz; telefon boyutunda tarayıcıda denendi.
+- [ ] Gerçek telefonda ve çevrimdışı deneme.

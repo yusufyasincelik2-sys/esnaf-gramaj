@@ -146,72 +146,7 @@ export function CustomerDetail(props: {
             {customer.phone && <div className="stat-sub">{customer.phone}</div>}
           </div>
 
-          <div className="fav-strip-label" style={{ marginTop: 16 }}>
-            Hesap Dökümü
-          </div>
-          {entries.length === 0 && <div className="empty">Henüz hareket yok.</div>}
-          <div className="list">
-            {entries.slice(0, visibleCount).map(e =>
-              e.kind === 'sale' ? (
-                <div key={e.sale.id} className={`list-row ${e.sale.status === 'cancelled' ? 'sale-cancelled' : ''}`}>
-                  <div className="list-main">
-                    <div className="list-title">
-                      Satış #{e.sale.saleNo}
-                      {e.sale.status === 'cancelled' && <span className="pill-cancel">İptal</span>}
-                    </div>
-                    <div className="list-sub">
-                      <span>{formatDateTimeTr(e.sale.createdAt)}</span>
-                      <span>{e.sale.items.map(it => it.productNameSnapshot).join(', ')}</span>
-                    </div>
-                  </div>
-                  <div className="sale-row-right">
-                    <div className={`sale-row-total ${e.sale.status === 'cancelled' ? 'strike' : ''}`}>
-                      +{formatKurus(getSaleCreditKurus(e.sale))}
-                    </div>
-                    {e.sale.status !== 'cancelled' && (
-                      <button type="button" className="btn small" onClick={() => setMovingSale(e.sale)}>
-                        Müşteriyi Değiştir
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <div key={e.payment.id} className={`list-row ${e.payment.cancelledAt ? 'sale-cancelled' : ''}`}>
-                  <div className="list-main">
-                    <div className="list-title">
-                      Tahsilat <span className="pill-pay">{PAYMENT_LABELS[e.payment.method]}</span>
-                      {e.payment.cancelledAt && <span className="pill-cancel">İptal</span>}
-                    </div>
-                    <div className="list-sub">
-                      <span>{formatDateTimeTr(e.payment.createdAt)}</span>
-                      {e.payment.note && <span>{e.payment.note}</span>}
-                    </div>
-                  </div>
-                  <div className="sale-row-right">
-                    <div className={`sale-row-total ${e.payment.cancelledAt ? 'strike' : ''}`}>
-                      −{formatKurus(e.payment.amountKurus)}
-                    </div>
-                    {!e.payment.cancelledAt && (
-                      <button type="button" className="btn small danger" onClick={() => handleCancelPayment(e.payment)}>
-                        İptal Et
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ),
-            )}
-          </div>
-          {entries.length > visibleCount && (
-            <button type="button" className="btn" onClick={() => setVisibleCount(c => c + PAGE_SIZE)}>
-              Daha Fazla Göster ({entries.length - visibleCount} kaldı)
-            </button>
-          )}
-        </section>
-
-        <section className="panel">
-          <div className="panel-header">
-            <h2>Tahsilat Al</h2>
-          </div>
+          <h3 style={{ margin: '18px 0 10px' }}>Tahsilat Al</h3>
           {balance <= 0 ? (
             <div className="empty">Tahsil edilecek borç yok.</div>
           ) : (
@@ -314,6 +249,69 @@ export function CustomerDetail(props: {
                 </button>
               )}
             </div>
+          )}
+        </section>
+
+        <section className="panel">
+          <div className="panel-header">
+            <h2>Hesap Dökümü</h2>
+          </div>
+          {entries.length === 0 && <div className="empty">Henüz hareket yok.</div>}
+          <div className="list">
+            {entries.slice(0, visibleCount).map(e =>
+              e.kind === 'sale' ? (
+                <div key={e.sale.id} className={`list-row ${e.sale.status === 'cancelled' ? 'sale-cancelled' : ''}`}>
+                  <div className="list-main">
+                    <div className="list-title">
+                      Satış #{e.sale.saleNo}
+                      {e.sale.status === 'cancelled' && <span className="pill-cancel">İptal</span>}
+                    </div>
+                    <div className="list-sub">
+                      <span>{formatDateTimeTr(e.sale.createdAt)}</span>
+                      <span>{e.sale.items.map(it => it.productNameSnapshot).join(', ')}</span>
+                    </div>
+                  </div>
+                  <div className="sale-row-right">
+                    <div className={`sale-row-total ${e.sale.status === 'cancelled' ? 'strike' : ''}`}>
+                      +{formatKurus(getSaleCreditKurus(e.sale))}
+                    </div>
+                    {e.sale.status !== 'cancelled' && (
+                      <button type="button" className="btn small" onClick={() => setMovingSale(e.sale)}>
+                        Müşteriyi Değiştir
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div key={e.payment.id} className={`list-row ${e.payment.cancelledAt ? 'sale-cancelled' : ''}`}>
+                  <div className="list-main">
+                    <div className="list-title">
+                      Tahsilat <span className="pill-pay">{PAYMENT_LABELS[e.payment.method]}</span>
+                      {e.payment.cancelledAt && <span className="pill-cancel">İptal</span>}
+                    </div>
+                    <div className="list-sub">
+                      <span>{formatDateTimeTr(e.payment.createdAt)}</span>
+                      {e.payment.note && <span>{e.payment.note}</span>}
+                    </div>
+                  </div>
+                  <div className="sale-row-right">
+                    <div className={`sale-row-total ${e.payment.cancelledAt ? 'strike' : ''}`}>
+                      −{formatKurus(e.payment.amountKurus)}
+                    </div>
+                    {!e.payment.cancelledAt && (
+                      <button type="button" className="btn small danger" onClick={() => handleCancelPayment(e.payment)}>
+                        İptal Et
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ),
+            )}
+          </div>
+          {entries.length > visibleCount && (
+            <button type="button" className="btn" onClick={() => setVisibleCount(c => c + PAGE_SIZE)}>
+              Daha Fazla Göster ({entries.length - visibleCount} kaldı)
+            </button>
           )}
         </section>
       </div>
