@@ -10,7 +10,7 @@ import {
   parseKgInput,
   parseKurusInput,
   parsePieceInput,
-  parseScaledInt,
+  parseTlScaled,
   parseTareInput,
   type DiscountType,
   type PaymentMethod,
@@ -155,7 +155,7 @@ export function useSaleCalculator(params: {
 
   const cashChangeKurus = useMemo(() => {
     if (splitOpen || paymentMethod !== 'cash' || !cashGivenInput.trim()) return null;
-    const given = parseScaledInt(cashGivenInput, 2);
+    const given = parseTlScaled(cashGivenInput, 2);
     if (given === null || given < 0) return null;
     return given - finalTotalKurus;
   }, [splitOpen, paymentMethod, cashGivenInput, finalTotalKurus]);

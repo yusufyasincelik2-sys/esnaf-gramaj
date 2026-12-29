@@ -11,7 +11,7 @@ import {
   formatKurus,
   formatPrice10k,
   normalizeTr,
-  parseScaledInt,
+  parseTlScaled,
 } from '../domain/money';
 import { summarizeSales } from '../domain/summarizeSales';
 import { cancelSale, getSaleCreditKurus, isSaleCreditSale, settleCreditSale } from '../services/saleService';
@@ -154,8 +154,8 @@ export function SalesPage(props: {
   );
 
   const cashCountResult = useMemo(() => {
-    const opening = openingCashInput.trim() ? parseScaledInt(openingCashInput, 2) : 0;
-    const counted = countedCashInput.trim() ? parseScaledInt(countedCashInput, 2) : null;
+    const opening = openingCashInput.trim() ? parseTlScaled(openingCashInput, 2) : 0;
+    const counted = countedCashInput.trim() ? parseTlScaled(countedCashInput, 2) : null;
     if (opening === null || opening < 0 || counted === null || counted < 0) return null;
     const expected = opening + summary.cashTotal;
     return { expected, diff: counted - expected };

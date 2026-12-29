@@ -40,10 +40,25 @@ describe('Domain Money & Input Serialization (BUG-01, BUG-02, BigInt)', () => {
     expect(parseKgInput('1.250,5')).toBe(12505000);
   });
 
+  it('treats dot-grouped TL and gram input as thousands (1.250 TL = 1250 TL)', () => {
+    expect(parsePriceInput('1.250')).toBe(12_500_000);
+    expect(parsePriceInput('1.250,50')).toBe(12_505_000);
+    expect(parsePriceInput('45.50')).toBe(455_000);
+    expect(parsePriceInput('0.125')).toBe(1250);
+    expect(parsePriceInput('1,25')).toBe(12_500);
+    expect(parseKurusInput('12.500')).toBe(1_250_000);
+    expect(parseKurusInput('1.250.000')).toBe(125_000_000);
+    expect(calcDiscountKurus(500_000, 'tl', '1.250')).toBe(125_000);
+    expect(calcDiscountKurus(100_000, 'percent', '12.500')).toBe(12_500);
+    expect(parseGramInput('1.000')).toBe(10_000);
+    expect(parseGramInput('125.5')).toBe(1255);
+    expect(parseTareInput('5.000')).toBe(50_000);
+  });
+
   it('avoids IEEE-754 float errors via BigInt string parsing and division', () => {
     // 1.005 * 100 in float is 100.49999999999999 -> must round half-up to 101
-    expect(parseKurusInput('1.005')).toBe(101);
-    expect(parseKurusInput('2.305')).toBe(231);
+    expect(parseKurusInput('1,005')).toBe(101);
+    expect(parseKurusInput('2,305')).toBe(231);
     expect(calcLineKurus('kg', 4000000, 2500, 0)).toBe(10000);
     expect(calcLineKurus('g', 3500, 1255, 0)).toBe(4393);
     expect(calcLineKurus('kg', 899000, 3330, 0)).toBe(2994);

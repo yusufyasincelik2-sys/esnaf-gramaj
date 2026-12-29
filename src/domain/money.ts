@@ -92,9 +92,24 @@ export function parseScaledInt(raw: string, scale: number): number | null {
   return Number(signed);
 }
 
+/**
+ * Read Turkish dot-grouped integers ("1.250", "12.500", "1.250.000") as thousands.
+ * Used for TL and gram fields. NOT for kg fields, where scales show "1.250" meaning 1,25 kg.
+ * A leading zero ("0.125") can never be a thousands group, so it stays decimal.
+ */
+function stripDotThousands(raw: string): string {
+  const compact = raw.trim().replace(/\s/g, '');
+  return /^-?[1-9]\d{0,2}(\.\d{3})+$/.test(compact) ? compact.replace(/\./g, '') : raw;
+}
+
+/** Parse a TL amount into value * 10^scale; "1.250" means 1250 TL. */
+export function parseTlScaled(raw: string, scale: number): number | null {
+  return parseScaledInt(stripDotThousands(raw), scale);
+}
+
 /** Parse gram input (> 0). Accepts "125,5" or "125.5". Returns gramTenths integer or null. */
 export function parseGramInput(raw: string): number | null {
-  const tenths = parseScaledInt(raw, 1);
+  const tenths = parseScaledInt(stripDotThousands(raw), 1);
   if (tenths === null || tenths <= 0) return null;
   return tenths;
 }
@@ -102,7 +117,7 @@ export function parseGramInput(raw: string): number | null {
 /** Parse optional non-negative gram input (empty -> 0, >= 0 -> tenths, invalid/negative -> null). */
 export function parseTareInput(raw: string): number | null {
   if (!raw.trim()) return 0;
-  const tenths = parseScaledInt(raw, 1);
+  const tenths = parseScaledInt(stripDotThousands(raw), 1);
   if (tenths === null || tenths < 0) return null;
   return tenths;
 }
@@ -125,14 +140,14 @@ export function parsePieceInput(raw: string): number | null {
 
 /** Parse TL price input (> 0) and return 1/10000 TL integer units. */
 export function parsePriceInput(raw: string): number | null {
-  const v = parseScaledInt(raw, 4);
+  const v = parseTlScaled(raw, 4);
   if (v === null || v <= 0) return null;
   return v;
 }
 
 /** Parse TL target input (> 0) and return kuruş integer. */
 export function parseKurusInput(raw: string): number | null {
-  const v = parseScaledInt(raw, 2);
+  const v = parseTlScaled(raw, 2);
   if (v === null || v <= 0) return null;
   return v;
 }
@@ -288,7 +303,7 @@ export function calcDiscountKurus(
 ): number {
   if (type === 'none' || subtotalKurus <= 0) return 0;
   if (type === 'tl') {
-    const kurus = parseScaledInt(rawInput, 2);
+    const kurus = parseTlScaled(rawInput, 2);
     if (kurus === null || kurus <= 0) return 0;
     return Math.min(subtotalKurus, kurus);
   }

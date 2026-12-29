@@ -15,6 +15,7 @@ import {
   formatKurus,
   getMinCashSplitKurus,
   parseScaledInt,
+  parseTlScaled,
   type DiscountType,
   type PaymentMethod,
   type SplitSecondLegMethod,
@@ -168,7 +169,8 @@ export async function completeSale(params: CompleteSaleParams): Promise<Sale> {
         ? totalKurus - costStats.costTotalKurus
         : undefined;
 
-    const discountValue = discountType === 'none' ? 0 : (parseScaledInt(discountInput, 2) ?? 0) / 100;
+    const parseDiscount = discountType === 'tl' ? parseTlScaled : parseScaledInt;
+    const discountValue = discountType === 'none' ? 0 : (parseDiscount(discountInput, 2) ?? 0) / 100;
     const saleNo = await getNextSaleNoInTx(businessDay);
     const hasCredit =
       (!splitPayments && paymentMethod === 'credit') ||
