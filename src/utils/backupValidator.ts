@@ -5,6 +5,8 @@ import {
   type CartItem,
   type Category,
   type CounterEntry,
+  type CreditPayment,
+  type Customer,
   type DraftCart,
   type Product,
   type Sale,
@@ -12,7 +14,7 @@ import {
   type StockMovement,
 } from '../db';
 
-export const CURRENT_SCHEMA_VERSION = 5;
+export const CURRENT_SCHEMA_VERSION = 6;
 export const WARN_BACKUP_BYTES = 25 * 1024 * 1024; // 25 MB warning threshold
 export const MAX_BACKUP_BYTES = 64 * 1024 * 1024; // 64 MB hard ceiling
 export const MAX_NESTING_DEPTH = 16;
@@ -23,6 +25,8 @@ const MAX_CARTS = 500;
 const MAX_SALES = 60_000;
 const MAX_STOCK_MOVEMENTS = 200_000;
 const MAX_COUNTERS = 10_000;
+const MAX_CUSTOMERS = 20_000;
+const MAX_CREDIT_PAYMENTS = 200_000;
 
 export interface BackupData {
   categories: Category[];
@@ -32,6 +36,8 @@ export interface BackupData {
   sales: Sale[];
   stockMovements: StockMovement[];
   counters: CounterEntry[];
+  customers: Customer[];
+  creditPayments: CreditPayment[];
 }
 
 export interface BackupPayload {
@@ -217,6 +223,8 @@ function normalizeSale(raw: unknown): Sale {
         }
       : {}),
     ...(typeof raw.creditNote === 'string' && raw.creditNote.trim() ? { creditNote: raw.creditNote.trim() } : {}),
+    ...(typeof raw.customerId === 'string' && raw.customerId ? { customerId: raw.customerId } : {}),
+    ...(typeof raw.customerName === 'string' && raw.customerName ? { customerName: raw.customerName } : {}),
     ...(typeof raw.creditSettledAt === 'number' && Number.isFinite(raw.creditSettledAt)
       ? { creditSettledAt: Math.trunc(raw.creditSettledAt) }
       : {}),
@@ -231,6 +239,44 @@ function normalizeSale(raw: unknown): Sale {
       ? { cancelledAt: Math.trunc(raw.cancelledAt) }
       : {}),
   };
+}
+
+function normalizeCustomer(raw: unknown): Customer {
+  if (!isRecord(raw)) throw new Error('Müşteri kaydı bozuk.');
+  return {
+    id: asNonEmptyString(raw.id, 'customer.id'),
+    name: asNonEmptyString(raw.name, 'customer.name'),
+    ...(typeof raw.phone === 'string' && raw.phone ? { phone: raw.phone } : {}),
+    isActive: raw.isActive === undefined ? true : Boolean(raw.isActive),
+    createdAt: asFiniteInt(raw.createdAt, Date.now()),
+    updatedAt: asFiniteInt(raw.updatedAt, Date.now()),
+  };
+}
+
+function normalizeCreditPayment(raw: unknown): CreditPayment {
+  if (!isRecord(raw)) throw new Error('Tahsilat kaydı bozuk.');
+  const amountKurus = asFiniteInt(raw.amountKurus);
+  if (amountKurus <= 0) throw new Error('Yedek dosyasında geçersiz tahsilat tutarı var.');
+  return {
+    id: asNonEmptyString(raw.id, 'creditPayment.id'),
+    customerId: asNonEmptyString(raw.customerId, 'creditPayment.customerId'),
+    amountKurus,
+    method: asEnum(raw.method, ['cash', 'card', 'transfer'] as const),
+    businessDay: asNonEmptyString(raw.businessDay, 'creditPayment.businessDay'),
+    ...(typeof raw.note === 'string' && raw.note ? { note: raw.note } : {}),
+    createdAt: asFiniteInt(raw.createdAt),
+    ...(typeof raw.cancelledAt === 'number' && Number.isFinite(raw.cancelledAt)
+      ? { cancelledAt: Math.trunc(raw.cancelledAt) }
+      : {}),
+  };
+}
+
+/** Optional table: missing in older backups, but never silently dropped when malformed. */
+function readTable<T>(value: unknown, label: string, max: number, normalize: (raw: unknown) => T): T[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error(`Yedek dosyasındaki ${label} listesi bozuk.`);
+  if (value.length > max) throw new Error(`${label} sayısı üst sınırını aşıyor.`);
+  return value.map(normalize);
 }
 
 function normalizeSettings(raw: unknown): Settings {
@@ -397,6 +443,17 @@ export function parseAndMigrateBackupStrict(rawText: string): BackupPayload {
     throw new Error('Sayaç sayısı üst sınırını aşıyor.');
   }
 
+  const sales = Array.isArray(rawData.sales) ? rawData.sales.map(normalizeSale) : [];
+  const customers = readTable(rawData.customers, 'müşteri', MAX_CUSTOMERS, normalizeCustomer);
+  const creditPayments = readTable(rawData.creditPayments, 'tahsilat', MAX_CREDIT_PAYMENTS, normalizeCreditPayment);
+  const customerIds = new Set(customers.map(c => c.id));
+  if (
+    sales.some(s => s.status !== 'cancelled' && s.customerId !== undefined && !customerIds.has(s.customerId)) ||
+    creditPayments.some(p => !customerIds.has(p.customerId))
+  ) {
+    throw new Error('Yedek dosyasında müşterisi bulunmayan veresiye kaydı var.');
+  }
+
   const rawSettings = Array.isArray(rawData.settings) ? rawData.settings : [];
   const normalizedSettings = rawSettings.length > 0 ? [normalizeSettings(rawSettings[0])] : [];
 
@@ -411,7 +468,9 @@ export function parseAndMigrateBackupStrict(rawText: string): BackupPayload {
       products: rawData.products.map((p, idx) => normalizeProduct(p, idx)),
       cart: Array.isArray(rawData.cart) ? rawData.cart.map(normalizeCart) : [],
       settings: normalizedSettings,
-      sales: Array.isArray(rawData.sales) ? rawData.sales.map(normalizeSale) : [],
+      sales,
+      customers,
+      creditPayments,
       stockMovements: Array.isArray(rawData.stockMovements) ? rawData.stockMovements.map(normalizeStockMovement) : [],
       counters: Array.isArray(rawData.counters) ? rawData.counters.map(normalizeCounter) : [],
     },

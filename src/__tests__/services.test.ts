@@ -16,6 +16,7 @@ import {
   moveProductOrder,
   saveProduct,
 } from '../services/productService';
+import { createCustomer } from '../services/creditService';
 import { cancelSale, completeSale, settleCreditSale } from '../services/saleService';
 import { applyStockMovement } from '../services/stockService';
 import { exportSalesArchive, pruneArchivedSales, restoreSalesArchive } from '../utils/archive';
@@ -33,15 +34,7 @@ vi.mock('../utils/download', async importOriginal => {
 });
 
 async function resetDb() {
-  await Promise.all([
-    db.categories.clear(),
-    db.products.clear(),
-    db.cart.clear(),
-    db.settings.clear(),
-    db.sales.clear(),
-    db.stockMovements.clear(),
-    db.counters.clear(),
-  ]);
+  await Promise.all(db.tables.map(t => t.clear()));
   await ensureDefaults();
 }
 
@@ -237,12 +230,15 @@ describe('IndexedDB Services (BUG-03, BUG-04, BUG-08, BUG-09)', () => {
       discountType: 'none',
       discountInput: '',
       settings,
-      creditNote: 'Ahmet Bey',
+      customerId: (await createCustomer({ name: 'Ahmet Bey' })).id,
     });
     expect(creditSale.paymentMethod).toBe('credit');
-    expect(creditSale.creditNote).toBe('Ahmet Bey');
+    expect(creditSale.customerName).toBe('Ahmet Bey');
     expect(creditSale.creditSettledAt).toBeUndefined();
 
+    // Only credit without a customer (older records) is settled per sale
+    await expect(settleCreditSale(creditSale.id)).rejects.toThrow('müşteri hesabında');
+    await db.sales.update(creditSale.id, { customerId: undefined });
     await settleCreditSale(creditSale.id);
     const settled = await db.sales.get(creditSale.id);
     expect(settled?.creditSettledAt).toBeTypeOf('number');
@@ -270,7 +266,7 @@ describe('IndexedDB Services (BUG-03, BUG-04, BUG-08, BUG-09)', () => {
       settings,
       splitCashKurus: 10000,
       splitSecondLeg: 'credit',
-      creditNote: 'Mehmet Usta',
+      customerId: (await createCustomer({ name: 'Mehmet Usta' })).id,
     });
 
     expect(splitCredit.paymentMethod).toBe('split');
@@ -282,17 +278,18 @@ describe('IndexedDB Services (BUG-03, BUG-04, BUG-08, BUG-09)', () => {
     const today = splitCredit.businessDay;
     const beforeSettle = summarizeSales([splitCredit], { from: today, to: today }, 10);
     expect(beforeSettle.cashTotal).toBe(10000);
-    expect(beforeSettle.creditOpenTotal).toBe(20000);
+    expect(beforeSettle.creditGivenTotal).toBe(20000);
     expect(beforeSettle.knownProfitTotal).toBe(10000);
     expect(beforeSettle.estimatedVatKurus).toBeGreaterThan(0);
 
+    await db.sales.update(splitCredit.id, { customerId: undefined });
     await settleCreditSale(splitCredit.id, 'card', settings.dayStartHour);
     const afterSettleRow = await db.sales.get(splitCredit.id);
     expect(afterSettleRow?.creditSettledMethod).toBe('card');
     expect(afterSettleRow?.creditSettledBusinessDay).toBe(getBusinessDay(Date.now(), settings.dayStartHour));
 
     const afterSettle = summarizeSales([afterSettleRow!], { from: today, to: today }, 0);
-    expect(afterSettle.creditOpenTotal).toBe(0);
+    expect(afterSettle.creditGivenTotal).toBe(20000);
     expect(afterSettle.creditSettledTotal).toBe(20000);
     expect(afterSettle.creditSettledCard).toBe(20000);
   });

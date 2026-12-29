@@ -44,7 +44,8 @@ export interface CompleteSaleParams {
   allowNegativeStockConfirmed?: boolean;
   splitCashKurus?: number;
   splitSecondLeg?: SplitSecondLegMethod;
-  creditNote?: string;
+  /** Required whenever any part of the sale is on credit. */
+  customerId?: string;
 }
 
 function computeCostStats(items: CartItem[]): {
@@ -88,7 +89,7 @@ export async function completeSale(params: CompleteSaleParams): Promise<Sale> {
 
   let createdSale: Sale | null = null;
 
-  await db.transaction('rw', [db.sales, db.cart, db.products, db.stockMovements, db.counters], async () => {
+  await db.transaction('rw', [db.sales, db.cart, db.products, db.stockMovements, db.counters, db.customers], async () => {
     const activeCart = await db.cart.get('active');
     const items = activeCart?.items ?? [];
     if (items.length === 0) {
@@ -163,6 +164,10 @@ export async function completeSale(params: CompleteSaleParams): Promise<Sale> {
       totalKurus = afterDiscountKurus + roundingKurus;
     }
 
+    const hasCredit = splitPayments ? splitPayments.some(sp => sp.method === 'credit') : paymentMethod === 'credit';
+    const customer = hasCredit && params.customerId ? await db.customers.get(params.customerId) : undefined;
+    if (hasCredit && !customer) throw new Error('Veresiye satış için müşteri seçin.');
+
     const costStats = computeCostStats(items);
     const profitKurus =
       costStats.costCoverage === 'full' && costStats.costTotalKurus !== undefined
@@ -172,9 +177,6 @@ export async function completeSale(params: CompleteSaleParams): Promise<Sale> {
     const parseDiscount = discountType === 'tl' ? parseTlScaled : parseScaledInt;
     const discountValue = discountType === 'none' ? 0 : (parseDiscount(discountInput, 2) ?? 0) / 100;
     const saleNo = await getNextSaleNoInTx(businessDay);
-    const hasCredit =
-      (!splitPayments && paymentMethod === 'credit') ||
-      Boolean(splitPayments?.some(sp => sp.method === 'credit'));
 
     const sale: Sale = {
       id: uid('sale-'),
@@ -195,7 +197,7 @@ export async function completeSale(params: CompleteSaleParams): Promise<Sale> {
       knownCostTotalKurus: costStats.knownCostTotalKurus,
       paymentMethod: splitPayments ? 'split' : paymentMethod,
       ...(splitPayments ? { splitPayments } : {}),
-      ...(hasCredit && params.creditNote?.trim() ? { creditNote: params.creditNote.trim() } : {}),
+      ...(customer ? { customerId: customer.id, customerName: customer.name } : {}),
       status: 'completed',
     };
 
@@ -294,6 +296,11 @@ export function isSaleCreditSale(sale: Sale): boolean {
   return sale.paymentMethod === 'credit' || Boolean(sale.splitPayments?.some(sp => sp.method === 'credit'));
 }
 
+/** Open credit from before the customer ledger, or one never matched to a customer. */
+export function isOpenUnassignedCredit(sale: Sale): boolean {
+  return sale.status !== 'cancelled' && isSaleCreditSale(sale) && !sale.creditSettledAt && !sale.customerId;
+}
+
 export function getSaleCreditKurus(sale: Sale): number {
   if (sale.splitPayments && sale.splitPayments.length > 0) {
     return sale.splitPayments
@@ -303,6 +310,7 @@ export function getSaleCreditKurus(sale: Sale): number {
   return sale.paymentMethod === 'credit' ? sale.totalKurus : 0;
 }
 
+/** Settles a credit sale that has no customer. Customer debts are paid with addCreditPayment. */
 export async function settleCreditSale(
   saleId: string,
   method: CreditSettleMethod = 'cash',
@@ -315,6 +323,7 @@ export async function settleCreditSale(
     if (!fresh) throw new Error('Satış bulunamadı.');
     if (fresh.status === 'cancelled') throw new Error('İptal edilmiş satış tahsil edilemez.');
     if (!isSaleCreditSale(fresh)) throw new Error('Bu satışta veresiye bulunmuyor.');
+    if (fresh.customerId) throw new Error('Bu veresiye müşteri hesabında. Tahsilatı müşteri sayfasından alın.');
     if (fresh.creditSettledAt) throw new Error('Bu veresiye zaten tahsil edilmiş.');
     await db.sales.update(saleId, {
       creditSettledAt: now,

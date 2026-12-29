@@ -59,9 +59,12 @@ export function ReceiptModal(props: {
     } else {
       lines.push(`Ödeme: ${PAYMENT_LABELS[sale.paymentMethod]}${sale.creditNote ? ` (${sale.creditNote})` : ''}`);
     }
+    if (sale.customerName) lines.push(`Müşteri: ${sale.customerName}`);
     if (isSaleCreditSale(sale)) {
       lines.push(
-        sale.creditSettledAt
+        sale.customerId
+          ? 'Veresiye Durumu: Müşteri hesabına yazıldı'
+          : sale.creditSettledAt
           ? `Veresiye Durumu: Tahsil Edildi (${PAYMENT_LABELS[sale.creditSettledMethod ?? 'cash']})`
           : 'Veresiye Durumu: Açık Veresiye',
       );
@@ -200,6 +203,12 @@ export function ReceiptModal(props: {
                 : PAYMENT_LABELS[sale.paymentMethod]}
             </span>
           </div>
+          {sale.customerName && (
+            <div className="receipt-line">
+              <span>Müşteri</span>
+              <span>{sale.customerName}</span>
+            </div>
+          )}
           {sale.creditNote && (
             <div className="receipt-line">
               <span>Not</span>
@@ -210,7 +219,9 @@ export function ReceiptModal(props: {
             <div className="receipt-line">
               <span>Veresiye</span>
               <strong>
-                {sale.creditSettledAt
+                {sale.customerId
+                  ? 'Hesaba yazıldı'
+                  : sale.creditSettledAt
                   ? `Tahsil Edildi (${PAYMENT_LABELS[sale.creditSettledMethod ?? 'cash']})`
                   : 'Açık Veresiye'}
               </strong>

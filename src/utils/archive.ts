@@ -9,8 +9,9 @@ const KEEP_RECENT_DAYS = 30;
 function isArchivable(sale: Sale, settings: Settings | undefined, now: number, days: number): boolean {
   const cutoffDay = shiftDay(getBusinessDay(now, settings?.dayStartHour ?? 0), -days);
   if (sale.businessDay >= cutoffDay) return false;
-  // Open (unsettled) credit must stay in the active database
-  return sale.status === 'cancelled' || !isSaleCreditSale(sale) || Boolean(sale.creditSettledAt);
+  if (sale.status === 'cancelled' || !isSaleCreditSale(sale)) return true;
+  // Open credit stays; so does every customer credit sale, since balances are computed from them
+  return !sale.customerId && Boolean(sale.creditSettledAt);
 }
 
 /**

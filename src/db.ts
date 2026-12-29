@@ -83,7 +83,11 @@ export interface Sale {
   knownCostTotalKurus?: number;
   paymentMethod: PaymentMethod;
   splitPayments?: SplitPaymentLeg[];
+  /** Free text used before the customer ledger existed. */
   creditNote?: string;
+  /** Set for credit sales that belong to a customer account. */
+  customerId?: string;
+  customerName?: string; // snapshot for receipts and exports
   creditSettledAt?: number;
   creditSettledMethod?: CreditSettleMethod;
   creditSettledBusinessDay?: string;
@@ -109,6 +113,27 @@ export interface StockMovement {
 export interface CounterEntry {
   id: string; // e.g. 'saleSeq:2026-12-19'
   seq: number;
+}
+
+export interface Customer {
+  id: string;
+  name: string;
+  phone?: string;
+  isActive: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Money received against a customer's debt. Never deleted, only cancelled. */
+export interface CreditPayment {
+  id: string;
+  customerId: string;
+  amountKurus: number;
+  method: CreditSettleMethod;
+  businessDay: string;
+  note?: string;
+  createdAt: number;
+  cancelledAt?: number;
 }
 
 export interface Settings {
@@ -140,6 +165,8 @@ export class EsnafDB extends Dexie {
   sales!: Table<Sale, string>;
   stockMovements!: Table<StockMovement, string>;
   counters!: Table<CounterEntry, string>;
+  customers!: Table<Customer, string>;
+  creditPayments!: Table<CreditPayment, string>;
 
   constructor() {
     super('esnaf-gramaj-db');
@@ -203,6 +230,12 @@ export class EsnafDB extends Dexie {
             }
           });
       });
+
+    this.version(6).stores({
+      sales: 'id, &saleNo, createdAt, businessDay, paymentMethod, status, creditSettledBusinessDay, customerId',
+      customers: 'id, name',
+      creditPayments: 'id, customerId, businessDay, createdAt',
+    });
 
     this.on('versionchange', () => {
       this.close();

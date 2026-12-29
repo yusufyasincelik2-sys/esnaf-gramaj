@@ -1,4 +1,4 @@
-import type { Sale } from '../db';
+import type { CreditPayment, Sale } from '../db';
 import { getSaleCreditKurus, isSaleCreditSale } from '../services/saleService';
 import { calcAllocatedKnownRevenueKurus, divHalfUpBigInt } from './money';
 
@@ -20,7 +20,8 @@ export interface SalesSummaryResult {
   cashTotal: number;
   cardTotal: number;
   transferTotal: number;
-  creditOpenTotal: number;
+  /** Credit given in the period, whether or not it was paid later. */
+  creditGivenTotal: number;
   creditSettledTotal: number;
   creditSettledCash: number;
   creditSettledCard: number;
@@ -37,6 +38,7 @@ export function summarizeSales(
   sales: Sale[],
   range: { from: string; to: string },
   estimatedVatPercent = 0,
+  payments: CreditPayment[] = [],
 ): SalesSummaryResult {
   let completedTotal = 0;
   let totalDiscount = 0;
@@ -47,7 +49,7 @@ export function summarizeSales(
   let cashTotal = 0;
   let cardTotal = 0;
   let transferTotal = 0;
-  let creditOpenTotal = 0;
+  let creditGivenTotal = 0;
   let creditSettledTotal = 0;
   let creditSettledCash = 0;
   let creditSettledCard = 0;
@@ -60,6 +62,27 @@ export function summarizeSales(
   let missingCostItemCount = 0;
 
   const productStats = new Map<string, TopProductStat>();
+
+  // Collected credit enters the register of the day it was received, never that day's revenue
+  const addCollectedCredit = (method: CreditPayment['method'], amountKurus: number) => {
+    creditSettledTotal += amountKurus;
+    if (method === 'cash') {
+      cashTotal += amountKurus;
+      creditSettledCash += amountKurus;
+    } else if (method === 'card') {
+      cardTotal += amountKurus;
+      creditSettledCard += amountKurus;
+    } else {
+      transferTotal += amountKurus;
+      creditSettledTransfer += amountKurus;
+    }
+  };
+
+  for (const p of payments) {
+    if (!p.cancelledAt && p.businessDay >= range.from && p.businessDay <= range.to) {
+      addCollectedCredit(p.method, p.amountKurus);
+    }
+  }
 
   for (const s of sales) {
     const inSalePeriod = s.businessDay >= range.from && s.businessDay <= range.to;
@@ -84,7 +107,7 @@ export function summarizeSales(
           if (sp.method === 'cash') cashTotal += sp.amountKurus;
           else if (sp.method === 'card') cardTotal += sp.amountKurus;
           else if (sp.method === 'transfer') transferTotal += sp.amountKurus;
-          else if (sp.method === 'credit' && !s.creditSettledAt) creditOpenTotal += sp.amountKurus;
+          else if (sp.method === 'credit') creditGivenTotal += sp.amountKurus;
         }
       } else if (s.paymentMethod === 'cash') {
         cashTotal += s.totalKurus;
@@ -93,7 +116,7 @@ export function summarizeSales(
       } else if (s.paymentMethod === 'transfer') {
         transferTotal += s.totalKurus;
       } else if (s.paymentMethod === 'credit') {
-        if (!s.creditSettledAt) creditOpenTotal += s.totalKurus;
+        creditGivenTotal += s.totalKurus;
       }
 
       // Cost & profit calculation (proportional allocation for partial cost sales)
@@ -133,20 +156,7 @@ export function summarizeSales(
     // Credit settlement goes to the cash/card/transfer register of the day it was SETTLED
     if (inSettledPeriod && s.creditSettledAt && isSaleCreditSale(s)) {
       const creditAmount = getSaleCreditKurus(s);
-      if (creditAmount > 0) {
-        creditSettledTotal += creditAmount;
-        const m = s.creditSettledMethod ?? 'cash';
-        if (m === 'cash') {
-          cashTotal += creditAmount;
-          creditSettledCash += creditAmount;
-        } else if (m === 'card') {
-          cardTotal += creditAmount;
-          creditSettledCard += creditAmount;
-        } else {
-          transferTotal += creditAmount;
-          creditSettledTransfer += creditAmount;
-        }
-      }
+      if (creditAmount > 0) addCollectedCredit(s.creditSettledMethod ?? 'cash', creditAmount);
     }
   }
 
@@ -168,7 +178,7 @@ export function summarizeSales(
     cashTotal,
     cardTotal,
     transferTotal,
-    creditOpenTotal,
+    creditGivenTotal,
     creditSettledTotal,
     creditSettledCash,
     creditSettledCard,

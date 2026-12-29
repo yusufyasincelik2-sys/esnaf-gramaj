@@ -1,9 +1,9 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import type { ConfirmOptions } from '../components/ConfirmModal';
-import { Modal } from '../components/Modal';
+import { SettleCreditModal } from '../components/credit/SettleCreditModal';
 import { ReceiptModal } from '../components/ReceiptModal';
-import { db, type CreditSettleMethod, type Sale, type Settings, type StockMovement } from '../db';
+import { db, type CreditPayment, type Customer, type Sale, type Settings, type StockMovement } from '../db';
 import {
   PAYMENT_LABELS,
   formatGram,
@@ -14,11 +14,11 @@ import {
   parseTlScaled,
 } from '../domain/money';
 import { summarizeSales } from '../domain/summarizeSales';
-import { cancelSale, getSaleCreditKurus, isSaleCreditSale, settleCreditSale } from '../services/saleService';
+import { cancelSale, getSaleCreditKurus, isOpenUnassignedCredit, isSaleCreditSale } from '../services/saleService';
 import { formatDateTimeTr, formatDayTr, getBusinessDay, shiftDay } from '../utils/date';
 import { copyTextSafely, csvEscape, downloadBlob } from '../utils/download';
 
-type RangePreset = 'today' | 'yesterday' | 'last7' | 'open_credit' | 'all' | 'custom';
+type RangePreset = 'today' | 'yesterday' | 'last7' | 'all' | 'custom';
 const PAGE_SIZE = 50;
 const ALL_PRESET_LIMIT = 1000;
 
@@ -58,7 +58,6 @@ export function SalesPage(props: {
   const [receiptSale, setReceiptSale] = useState<Sale | null>(null);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [settlingSale, setSettlingSale] = useState<Sale | null>(null);
-  const [settleMethod, setSettleMethod] = useState<CreditSettleMethod>('cash');
 
   // Optional end-of-day cash count (collapsed by default)
   const [cashCountOpen, setCashCountOpen] = useState(false);
@@ -69,7 +68,7 @@ export function SalesPage(props: {
     if (preset === 'today') return { from: todayDay, to: todayDay };
     if (preset === 'yesterday') return { from: yesterdayDay, to: yesterdayDay };
     if (preset === 'last7') return { from: last7Start, to: todayDay };
-    if (preset === 'all' || preset === 'open_credit') return { from: '0000-01-01', to: '9999-12-31' };
+    if (preset === 'all') return { from: '0000-01-01', to: '9999-12-31' };
     return {
       from: fromDay <= toDay ? fromDay : toDay,
       to: fromDay <= toDay ? toDay : fromDay,
@@ -78,10 +77,6 @@ export function SalesPage(props: {
 
   const rangeSales = useLiveQuery(
     async () => {
-      if (preset === 'open_credit') {
-        const all = await db.sales.orderBy('createdAt').reverse().toArray();
-        return all.filter(s => s.status !== 'cancelled' && isSaleCreditSale(s) && !s.creditSettledAt);
-      }
       if (preset === 'all') {
         return db.sales.orderBy('createdAt').reverse().limit(ALL_PRESET_LIMIT).toArray();
       }
@@ -104,7 +99,6 @@ export function SalesPage(props: {
   // Compound index [type+createdAt] bounds waste query to selected period
   const wasteMovements = useLiveQuery(
     async () => {
-      if (preset === 'open_credit') return [] as StockMovement[];
       if (preset === 'all') {
         return db.stockMovements
           .where('[type+createdAt]')
@@ -126,12 +120,23 @@ export function SalesPage(props: {
     [] as StockMovement[],
   );
 
+  // "Son 1000" lists sales by count, so payments are limited to the days those sales span
+  const paymentsFrom =
+    preset === 'all' ? rangeSales.reduce((min, s) => (s.businessDay < min ? s.businessDay : min), todayDay) : effectiveRange.from;
+  const rangePayments = useLiveQuery(
+    () => db.creditPayments.where('businessDay').between(paymentsFrom, effectiveRange.to, true, true).toArray(),
+    [paymentsFrom, effectiveRange.to],
+    [] as CreditPayment[],
+  );
+  const customers = useLiveQuery(() => db.customers.toArray(), [], [] as Customer[]);
+
   const filteredSales = useMemo(() => {
     const q = normalizeTr(deferredSearch);
     if (!q) return rangeSales;
     return rangeSales.filter(s => {
       if (normalizeTr(s.saleNo).includes(q)) return true;
       if (s.creditNote && normalizeTr(s.creditNote).includes(q)) return true;
+      if (s.customerName && normalizeTr(s.customerName).includes(q)) return true;
       return s.items.some(it => normalizeTr(it.productNameSnapshot).includes(q));
     });
   }, [rangeSales, deferredSearch]);
@@ -150,8 +155,8 @@ export function SalesPage(props: {
 
   // Totals and cash count cover the whole period; the search box only narrows the list below.
   const summary = useMemo(
-    () => summarizeSales(rangeSales, effectiveRange, settings?.estimatedVatPercent ?? 0),
-    [rangeSales, effectiveRange, settings?.estimatedVatPercent],
+    () => summarizeSales(rangeSales, effectiveRange, settings?.estimatedVatPercent ?? 0, rangePayments),
+    [rangeSales, rangePayments, effectiveRange, settings?.estimatedVatPercent],
   );
 
   const cashCountResult = useMemo(() => {
@@ -167,7 +172,7 @@ export function SalesPage(props: {
     askConfirm(
       {
         title: `Satış İptali (#${sale.saleNo})`,
-        message: `${formatKurus(sale.totalKurus)} tutarındaki satış iptal edilsin mi?\nKayıt silinmez, iptal olarak işaretlenir ve toplamdan düşülür.`,
+        message: `${formatKurus(sale.totalKurus)} tutarındaki satış iptal edilsin mi?\nKayıt silinmez, iptal olarak işaretlenir ve toplamdan düşülür.${sale.customerId ? `\n${sale.customerName ?? 'Müşteri'} hesabındaki borç da silinir.` : ''}`,
         confirmLabel: 'Satışı İptal Et',
         danger: true,
       },
@@ -182,18 +187,6 @@ export function SalesPage(props: {
     );
   };
 
-  const handleConfirmSettle = async () => {
-    if (!settlingSale) return;
-    try {
-      await settleCreditSale(settlingSale.id, settleMethod, dayStartHour);
-      onOk(`#${settlingSale.saleNo} veresiye (${PAYMENT_LABELS[settleMethod]}) tahsil edildi.`);
-      setSettlingSale(null);
-      setSettleMethod('cash');
-    } catch (err) {
-      onErr(err instanceof Error ? err.message : 'Veresiye tahsil edilemedi.');
-    }
-  };
-
   const copyEndOfDaySummary = async () => {
     const title = settings?.businessName?.trim() || 'Esnaf Gramaj';
     const rangeLabel =
@@ -201,11 +194,9 @@ export function SalesPage(props: {
         ? formatDayTr(todayDay)
         : preset === 'yesterday'
           ? formatDayTr(yesterdayDay)
-          : preset === 'open_credit'
-            ? 'Açık Veresiyeler'
-            : preset === 'all'
-              ? `Son ${ALL_PRESET_LIMIT} Kayıt`
-              : `${formatDayTr(effectiveRange.from)} - ${formatDayTr(effectiveRange.to)}`;
+          : preset === 'all'
+            ? `Son ${ALL_PRESET_LIMIT} Kayıt`
+            : `${formatDayTr(effectiveRange.from)} - ${formatDayTr(effectiveRange.to)}`;
 
     const lines = [
       `${title} — Satış Özeti (${rangeLabel})`,
@@ -225,7 +216,7 @@ export function SalesPage(props: {
       `Nakit: ${formatKurus(summary.cashTotal)}${summary.creditSettledCash > 0 ? ` (Veresiye tahsilatından: +${formatKurus(summary.creditSettledCash)})` : ''}`,
       `Kart (POS): ${formatKurus(summary.cardTotal)}${summary.creditSettledCard > 0 ? ` (Veresiye tahsilatından: +${formatKurus(summary.creditSettledCard)})` : ''}`,
       `Havale/EFT: ${formatKurus(summary.transferTotal)}${summary.creditSettledTransfer > 0 ? ` (Veresiye tahsilatından: +${formatKurus(summary.creditSettledTransfer)})` : ''}`,
-      ...(summary.creditOpenTotal > 0 ? [`Açık Veresiye: ${formatKurus(summary.creditOpenTotal)}`] : []),
+      ...(summary.creditGivenTotal > 0 ? [`Verilen Veresiye: ${formatKurus(summary.creditGivenTotal)}`] : []),
       ...(summary.creditSettledTotal > 0 ? [`Tahsil Edilen Veresiye: ${formatKurus(summary.creditSettledTotal)}`] : []),
     ];
     if (summary.topProducts.length > 0) {
@@ -241,8 +232,13 @@ export function SalesPage(props: {
   };
 
   const exportCsv = () => {
-    if (filteredSales.length === 0) {
-      onErr('Dışa aktarılacak satış bulunamadı.');
+    const customerNames = new Map(customers.map(c => [c.id, c.name]));
+    const q = normalizeTr(deferredSearch);
+    const csvPayments = rangePayments.filter(
+      p => !p.cancelledAt && (!q || normalizeTr(customerNames.get(p.customerId) ?? '').includes(q)),
+    );
+    if (filteredSales.length === 0 && csvPayments.length === 0) {
+      onErr('Dışa aktarılacak kayıt bulunamadı.');
       return;
     }
     const header = [
@@ -262,6 +258,7 @@ export function SalesPage(props: {
       'Yuvarlama (TL)',
       'Genel Toplam (TL)',
       'Kâr (TL)',
+      'Müşteri',
       'Not',
       'Kalemler',
     ];
@@ -291,7 +288,9 @@ export function SalesPage(props: {
       const creditPresent = isSaleCreditSale(s);
       const settleStatus = !creditPresent
         ? ''
-        : s.creditSettledAt
+        : s.customerId
+          ? 'Müşteri Hesabında'
+          : s.creditSettledAt
           ? `Tahsil Edildi (${PAYMENT_LABELS[s.creditSettledMethod ?? 'cash']})`
           : 'Açık Veresiye';
 
@@ -316,8 +315,36 @@ export function SalesPage(props: {
         csvEscape(isCancelled ? '0,00' : fmtNum(s.roundingKurus ?? 0), true),
         csvEscape(isCancelled ? '0,00' : fmtNum(s.totalKurus), true),
         csvEscape(!isCancelled && s.profitKurus !== undefined ? fmtNum(s.profitKurus) : '', true),
+        csvEscape(s.customerName ?? ''),
         csvEscape(s.creditNote ?? ''),
         csvEscape(itemsText),
+      ].join(';');
+      blobParts.push(`\r\n${row}`);
+    }
+
+    // Payments are separate rows: they fill the register columns but add nothing to revenue
+    for (const p of csvPayments) {
+      const amount = (method: CreditPayment['method']) => csvEscape(p.method === method ? fmtNum(p.amountKurus) : '0,00', true);
+      const row = [
+        'Tahsilat',
+        csvEscape(formatDateTimeTr(p.createdAt)),
+        csvEscape(p.businessDay),
+        'Tahsilat',
+        csvEscape(PAYMENT_LABELS[p.method]),
+        amount('cash'),
+        amount('card'),
+        amount('transfer'),
+        '0,00',
+        'Veresiye Tahsilatı',
+        csvEscape(p.businessDay),
+        '0,00',
+        '0,00',
+        '0,00',
+        '0,00',
+        '',
+        csvEscape(customerNames.get(p.customerId) ?? ''),
+        csvEscape(p.note ?? ''),
+        '',
       ].join(';');
       blobParts.push(`\r\n${row}`);
     }
@@ -370,16 +397,6 @@ export function SalesPage(props: {
           >
             Son 7 Gün
           </button>
-          {(settings?.creditEnabled || summary.creditOpenTotal > 0 || preset === 'open_credit') && (
-            <button
-              type="button"
-              className={preset === 'open_credit' ? 'chip active' : 'chip'}
-              aria-pressed={preset === 'open_credit'}
-              onClick={() => { setPreset('open_credit'); setVisibleCount(PAGE_SIZE); }}
-            >
-              Açık Veresiyeler
-            </button>
-          )}
           <button
             type="button"
             className={preset === 'all' ? 'chip active' : 'chip'}
@@ -447,9 +464,9 @@ export function SalesPage(props: {
           </div>
         </div>
 
-        {(summary.creditOpenTotal > 0 || summary.creditSettledTotal > 0) && (
+        {(summary.creditGivenTotal > 0 || summary.creditSettledTotal > 0) && (
           <div className="tare-summary" style={{ marginBottom: 12 }}>
-            Açık Veresiye: <strong>{formatKurus(summary.creditOpenTotal)}</strong>
+            Dönemde Verilen Veresiye: <strong>{formatKurus(summary.creditGivenTotal)}</strong>
             {summary.creditSettledTotal > 0 && (
               <span>
                 {' '}
@@ -586,8 +603,10 @@ export function SalesPage(props: {
                       <span>#{sale.saleNo}</span>
                       <span className="pill-pay">{splitBadge}</span>
                       {hasCredit && !isCancelled && (
-                        <span className={sale.creditSettledAt ? 'pill-pay' : 'pill-warn'}>
-                          {sale.creditSettledAt
+                        <span className={isOpenUnassignedCredit(sale) ? 'pill-warn' : 'pill-pay'}>
+                          {sale.customerId
+                            ? `Veresiye: ${formatKurus(creditAmt)}`
+                            : sale.creditSettledAt
                             ? `Tahsil Edildi (${PAYMENT_LABELS[sale.creditSettledMethod ?? 'cash']})`
                             : `Açık Veresiye: ${formatKurus(creditAmt)}`}
                         </span>
@@ -598,20 +617,18 @@ export function SalesPage(props: {
                       <span>{formatDateTimeTr(sale.createdAt)}</span>
                       <span>· {sale.items.length} kalem</span>
                       {sale.discountKurus > 0 && <span>· İndirim: −{formatKurus(sale.discountKurus)}</span>}
+                      {sale.customerName && <span>· Müşteri: {sale.customerName}</span>}
                       {sale.creditNote && <span>· Not: {sale.creditNote}</span>}
                     </div>
                   </div>
                   <div className="sale-row-right">
                     <div className={`sale-row-total ${isCancelled ? 'strike' : ''}`}>{formatKurus(sale.totalKurus)}</div>
                     <div className="list-actions">
-                      {hasCredit && !sale.creditSettledAt && !isCancelled && (
+                      {isOpenUnassignedCredit(sale) && (
                         <button
                           type="button"
                           className="btn small primary"
-                          onClick={() => {
-                            setSettlingSale(sale);
-                            setSettleMethod('cash');
-                          }}
+                          onClick={() => setSettlingSale(sale)}
                         >
                           Tahsil Edildi
                         </button>
@@ -675,44 +692,15 @@ export function SalesPage(props: {
       </section>
       </div>
 
-      <Modal open={!!settlingSale} onClose={() => setSettlingSale(null)} ariaLabel="Veresiye Tahsilatı" className="confirm-card">
-        {settlingSale && (
-          <>
-            <div className="modal-head">
-              <h3>
-                Veresiye Tahsilatı{' '}
-                <span style={{ whiteSpace: 'nowrap' }}>(#{settlingSale.saleNo})</span>
-              </h3>
-            </div>
-            <p className="confirm-message">
-              Tahsil edilecek tutar: <strong>{formatKurus(getSaleCreditKurus(settlingSale))}</strong>
-              {settlingSale.creditNote ? `\nMüşteri / Not: ${settlingSale.creditNote}` : ''}
-            </p>
-            <div className="label" style={{ marginBottom: 8 }}>Tahsilat Yöntemi</div>
-            <div className="payment-row" style={{ marginBottom: 14 }}>
-              {(['cash', 'card', 'transfer'] as CreditSettleMethod[]).map(m => (
-                <button
-                  key={m}
-                  type="button"
-                  className={settleMethod === m ? 'pay-btn active' : 'pay-btn'}
-                  aria-pressed={settleMethod === m}
-                  onClick={() => setSettleMethod(m)}
-                >
-                  {PAYMENT_LABELS[m]}
-                </button>
-              ))}
-            </div>
-            <div className="modal-actions">
-              <button type="button" className="btn btn-lg primary" style={{ flex: 1 }} onClick={() => void handleConfirmSettle()}>
-                Tahsilatı Onayla
-              </button>
-              <button type="button" className="btn btn-lg" style={{ flex: 1 }} onClick={() => setSettlingSale(null)}>
-                Vazgeç
-              </button>
-            </div>
-          </>
-        )}
-      </Modal>
+      {settlingSale && (
+        <SettleCreditModal
+          sale={settlingSale}
+          dayStartHour={dayStartHour}
+          onClose={() => setSettlingSale(null)}
+          onOk={onOk}
+          onErr={onErr}
+        />
+      )}
 
       {receiptSale && (
         <ReceiptModal
