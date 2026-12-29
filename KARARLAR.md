@@ -1,0 +1,34 @@
+﻿# Kararlar
+
+Bu dosya projede alınan teknik/ürün kararlarını sabitler. Farklı AI'lar aynı kararlara uymalıdır.
+
+## 1) Platform
+- PWA (Vite + React + TypeScript)
+- Offline-first (service worker / workbox)
+- Veri saklama: IndexedDB (Dexie)
+- `localStorage` ana veri deposu olarak kullanılmaz
+
+## 2) Para ve hesaplama
+- Tutarlar kuruş cinsinden **integer** tutulur (`4000 = 40,00 TL`)
+- Birim fiyatlar `1/10000 TL` cinsinden **integer** tutulur
+- Gramaj 0,1 g hassasiyetinde tutulur (`gramTenths`, integer)
+- Yuvarlama: satır bazında half-up (kuruşa)
+- Para hesaplarında `float` ile toplama/çarpma yapılmaz
+
+## 3) UX / Ürün
+- Türkçe arayüz
+- Tezgah kullanımı: büyük butonlar, az adım
+- "Diğer" sistem kategorisi silinemez
+- Silinen kategorideki ürünler "Diğer"e taşınır
+- Aktif sepet IndexedDB'de tutulur (sayfa yenilenince kaybolmaz)
+
+## 4) Veri bütünlüğü
+- Satış geçmişi eklendiğinde satırlarda snapshot alanları tutulacak (ürün/fiyat değişse de geçmiş bozulmaz)
+- Satış iptali "silme" değil "iptal" statüsü olacak (Faz 2)
+- Yedek dosyasında `schemaVersion` olacak (Faz 2)
+
+## 5) Geliştirme disiplini
+- Küçük, odaklı değişiklik
+- Değişiklik sonrası doğrulama: `npm run build`
+- Kritik hesaplama değişikliklerinde senaryo testi çalıştır
+- Bir AI'dan diğerine geçerken `TODO.md` handoff formatı kullanılır

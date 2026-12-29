@@ -1,0 +1,425 @@
+﻿import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { useRegisterSW } from 'virtual:pwa-register/react';
+import { ConfirmModal, type ConfirmOptions } from './components/ConfirmModal';
+import { db, type DraftCart } from './db';
+import { SalePage } from './pages/SalePage';
+import { isSaleCreditSale } from './services/saleService';
+import { exportAndDownloadBackup } from './utils/backup';
+import { getBusinessDay } from './utils/date';
+
+const SalesPage = lazy(() => import('./pages/SalesPage').then(m => ({ default: m.SalesPage })));
+const ProductsPage = lazy(() => import('./pages/ProductsPage').then(m => ({ default: m.ProductsPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then(m => ({ default: m.SettingsPage })));
+
+type Tab = 'sale' | 'sales' | 'products' | 'settings';
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+const TOAST_DURATION_MS = 5500;
+const VALID_TABS: readonly Tab[] = ['sale', 'sales', 'products', 'settings'];
+
+function getInitialTab(): Tab {
+  if (typeof window === 'undefined') return 'sale';
+  const params = new URLSearchParams(window.location.search);
+  const raw = params.get('tab');
+  if (raw && (VALID_TABS as readonly string[]).includes(raw)) {
+    window.history.replaceState({}, '', window.location.pathname);
+    return raw as Tab;
+  }
+  return 'sale';
+}
+
+interface BannerState {
+  type: 'ok' | 'err';
+  text: string;
+  undoAction?: () => void;
+}
+
+export default function App() {
+  const [tab, setTab] = useState<Tab>(getInitialTab);
+  const [banner, setBanner] = useState<BannerState | null>(null);
+  const [dismissedBackupReminder, setDismissedBackupReminder] = useState(false);
+  const [otherTabDetected, setOtherTabDetected] = useState(false);
+  const [dismissedMultiTab, setDismissedMultiTab] = useState(false);
+  const [productsDirty, setProductsDirty] = useState(false);
+  const [nowTs, setNowTs] = useState(() => Date.now());
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  const [confirmState, setConfirmState] = useState<(ConfirmOptions & { onConfirm: () => void }) | null>(null);
+  const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bannerPausedRef = useRef(false);
+
+  const {
+    needRefresh: [needRefresh],
+    updateServiceWorker,
+  } = useRegisterSW();
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') setNowTs(Date.now());
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      document.removeEventListener('visibilitychange', onVis);
+      if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel('esnaf-gramaj-tab');
+    const onMessage = (event: MessageEvent) => {
+      const msg = event.data;
+      if (msg === 'ping') {
+        setOtherTabDetected(true);
+        channel.postMessage('pong');
+      } else if (msg === 'pong') {
+        setOtherTabDetected(true);
+      } else if (
+        msg === 'restore-complete' ||
+        (typeof msg === 'object' && msg !== null && (msg as { type?: string }).type === 'restore-complete')
+      ) {
+        window.location.reload();
+      }
+    };
+    channel.addEventListener('message', onMessage);
+    channel.postMessage('ping');
+    return () => {
+      channel.removeEventListener('message', onMessage);
+      channel.close();
+    };
+  }, []);
+
+  const categoriesCount = useLiveQuery(() => db.categories.count(), [], 0);
+  const productsCount = useLiveQuery(() => db.products.count(), [], 0);
+  const allCarts = useLiveQuery(() => db.cart.toArray(), [], [] as DraftCart[]);
+  const salesCount = useLiveQuery(() => db.sales.count(), [], 0);
+  const settings = useLiveQuery(() => db.settings.get('main'), [], undefined);
+
+  const activeCart = useMemo(() => allCarts.find(c => c.id === 'active'), [allCarts]);
+  const parkedCarts = useMemo(
+    () => allCarts.filter(c => c.id !== 'active' && c.items.length > 0).sort((a, b) => b.updatedAt - a.updatedAt),
+    [allCarts],
+  );
+
+  // Track distinct business days only if user hasn't backed up yet (lightweight query)
+  const firstDaysCount = useLiveQuery(
+    async () => {
+      if (!settings || settings.lastBackupAt) return 0;
+      const sample = await db.sales.limit(50).toArray();
+      return new Set(sample.map(s => s.businessDay || getBusinessDay(s.createdAt, settings.dayStartHour))).size;
+    },
+    [settings?.lastBackupAt, settings?.dayStartHour, salesCount],
+    0,
+  );
+
+  const creditSalesSinceBackup = useLiveQuery(
+    async () => {
+      if (!settings?.creditEnabled) return 0;
+      const since = settings.lastBackupAt ?? 0;
+      return db.sales
+        .where('createdAt')
+        .above(since)
+        .filter(s => s.status !== 'cancelled' && isSaleCreditSale(s))
+        .count();
+    },
+    [settings?.creditEnabled, settings?.lastBackupAt, salesCount],
+    0,
+  );
+
+  const scheduleBannerDismiss = useCallback((text: string) => {
+    if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+    bannerTimerRef.current = setTimeout(() => {
+      if (!bannerPausedRef.current) {
+        setBanner(b => (b?.text === text ? null : b));
+      }
+    }, TOAST_DURATION_MS);
+  }, []);
+
+  const showOk = useCallback(
+    (text: string, undoAction?: () => void) => {
+      bannerPausedRef.current = false;
+      setBanner({ type: 'ok', text, undoAction });
+      scheduleBannerDismiss(text);
+    },
+    [scheduleBannerDismiss],
+  );
+
+  const showErr = useCallback((text: string) => {
+    bannerPausedRef.current = false;
+    if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+    setBanner({ type: 'err', text });
+  }, []);
+
+  const pauseBannerDismiss = () => {
+    bannerPausedRef.current = true;
+    if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+  };
+
+  const resumeBannerDismiss = () => {
+    bannerPausedRef.current = false;
+    if (banner?.type === 'ok') {
+      scheduleBannerDismiss(banner.text);
+    }
+  };
+
+  const askConfirm = useCallback((opts: ConfirmOptions, onConfirm: () => void) => {
+    setConfirmState({ ...opts, onConfirm });
+  }, []);
+
+  const switchTab = useCallback(
+    (nextTab: Tab) => {
+      if (nextTab === tab) return;
+      if (tab === 'products' && productsDirty) {
+        askConfirm(
+          {
+            title: 'Kaydedilmemiş Değişiklikler',
+            message: 'Ürünler ekranında kaydedilmemiş değişiklikler var. Sayfadan çıkmak istiyor musunuz?',
+            confirmLabel: 'Çık',
+          },
+          () => {
+            setProductsDirty(false);
+            setTab(nextTab);
+          },
+        );
+        return;
+      }
+      setTab(nextTab);
+    },
+    [tab, productsDirty, askConfirm],
+  );
+
+  const showBackupReminder = useMemo(() => {
+    if (dismissedBackupReminder || !settings) return false;
+    if (settings.creditEnabled && creditSalesSinceBackup >= 5) return true;
+    if (!settings.lastBackupAt) {
+      return salesCount >= 20 || firstDaysCount >= 3;
+    }
+    return nowTs - settings.lastBackupAt > SEVEN_DAYS_MS;
+  }, [dismissedBackupReminder, settings, creditSalesSinceBackup, salesCount, firstDaysCount, nowTs]);
+
+  const quickBackup = async () => {
+    try {
+      const filename = await exportAndDownloadBackup();
+      showOk(`Yedek indirildi: ${filename}`);
+    } catch {
+      showErr('Yedek oluşturulamadı.');
+    }
+  };
+
+  const activeCartEmpty = (activeCart?.items.length ?? 0) === 0;
+
+  return (
+    <div className={settings?.highContrast ? 'app high-contrast' : 'app'}>
+      <header className="topbar">
+        <div className="brand">
+          <span className="brand-mark">⚖</span>
+          <div>
+            <div className="brand-title">{settings?.businessName?.trim() || 'Gramaj Hesap'}</div>
+            <div className="brand-sub">Esnaf için hızlı satış hesaplama</div>
+          </div>
+        </div>
+        <nav className="tabs desktop-tabs" aria-label="Bölümler">
+          <button
+            type="button"
+            className={tab === 'sale' ? 'tab active' : 'tab'}
+            aria-current={tab === 'sale' ? 'page' : undefined}
+            onClick={() => switchTab('sale')}
+          >
+            Satış{parkedCarts.length > 0 ? ` (${parkedCarts.length})` : ''}
+          </button>
+          <button
+            type="button"
+            className={tab === 'sales' ? 'tab active' : 'tab'}
+            aria-current={tab === 'sales' ? 'page' : undefined}
+            onClick={() => switchTab('sales')}
+          >
+            Rapor & Geçmiş
+          </button>
+          <button
+            type="button"
+            className={tab === 'products' ? 'tab active' : 'tab'}
+            aria-current={tab === 'products' ? 'page' : undefined}
+            onClick={() => switchTab('products')}
+          >
+            Ürünler
+          </button>
+          <button
+            type="button"
+            className={tab === 'settings' ? 'tab active' : 'tab'}
+            aria-current={tab === 'settings' ? 'page' : undefined}
+            onClick={() => switchTab('settings')}
+          >
+            Ayarlar{needRefresh ? ' •' : ''}
+          </button>
+        </nav>
+      </header>
+
+      <div className="toast-wrap" aria-live="polite" aria-atomic="true">
+        {banner && (
+          <div
+            className={`toast ${banner.type}`}
+            role={banner.type === 'err' ? 'alert' : 'status'}
+            onMouseEnter={pauseBannerDismiss}
+            onMouseLeave={resumeBannerDismiss}
+            onFocus={pauseBannerDismiss}
+            onBlur={resumeBannerDismiss}
+          >
+            <span>{banner.text}</span>
+            <div className="toast-actions">
+              {banner.undoAction && (
+                <button
+                  type="button"
+                  className="toast-undo"
+                  onClick={() => {
+                    const action = banner.undoAction;
+                    setBanner(null);
+                    action?.();
+                  }}
+                >
+                  Geri Al
+                </button>
+              )}
+              <button
+                type="button"
+                className="toast-close"
+                aria-label="Bildirimi kapat"
+                onClick={() => setBanner(null)}
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {otherTabDetected && !dismissedMultiTab && (
+        <div className="banner warn multi-tab-banner" role="status">
+          <span>Uygulama başka bir sekmede de açık. Eşzamanlı düzenleme çakışmalarını önlemek için tek sekme kullanmanız önerilir.</span>
+          <div className="banner-actions">
+            <button type="button" className="btn small" onClick={() => setDismissedMultiTab(true)}>
+              Kapat
+            </button>
+          </div>
+        </div>
+      )}
+
+      {needRefresh && activeCartEmpty && (
+        <div className="banner warn" role="status">
+          <span>Uygulamanın yeni sürümü hazır.</span>
+          <div className="banner-actions">
+            <button type="button" className="btn small primary" onClick={() => void updateServiceWorker(true)}>
+              Güncelle
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showBackupReminder && (
+        <div className="banner warn" role="status">
+          <span>
+            {settings?.creditEnabled && creditSalesSinceBackup >= 5
+              ? `Son yedeklemeden bu yana ${creditSalesSinceBackup} yeni veresiye satışı yapıldı. Yedek almanız önerilir.`
+              : settings?.lastBackupAt
+                ? 'Son yedeklemenin üzerinden 7 günden fazla geçti. Veri güvenliği için yedek almanız önerilir.'
+                : 'Henüz yedek almadınız. Verilerinizi korumak için yedek indirmeniz önerilir.'}
+          </span>
+          <div className="banner-actions">
+            <button type="button" className="btn small primary" onClick={() => void quickBackup()}>
+              Şimdi Yedekle
+            </button>
+            <button type="button" className="btn small" onClick={() => setDismissedBackupReminder(true)}>
+              Kapat
+            </button>
+          </div>
+        </div>
+      )}
+
+      <main className="main">
+        {tab === 'sale' && (
+          <SalePage
+            settings={settings}
+            onGoProducts={() => switchTab('products')}
+            onOk={showOk}
+            onErr={showErr}
+            askConfirm={askConfirm}
+          />
+        )}
+        {tab !== 'sale' && (
+          <Suspense fallback={<div className="panel">Yükleniyor...</div>}>
+            {tab === 'sales' && (
+              <SalesPage settings={settings} onOk={showOk} onErr={showErr} askConfirm={askConfirm} />
+            )}
+            {tab === 'products' && (
+              <ProductsPage
+                settings={settings}
+                onOk={showOk}
+                onErr={showErr}
+                askConfirm={askConfirm}
+                onDirtyChange={setProductsDirty}
+              />
+            )}
+            {tab === 'settings' && (
+              <SettingsPage
+                settings={settings}
+                stats={{ categories: categoriesCount, products: productsCount, sales: salesCount }}
+                needRefresh={needRefresh}
+                onUpdateSw={() => void updateServiceWorker(true)}
+                onOk={showOk}
+                onErr={showErr}
+                askConfirm={askConfirm}
+              />
+            )}
+          </Suspense>
+        )}
+      </main>
+
+      <footer className="footer">
+        <span>
+          {isOnline ? 'Çevrimiçi' : 'Çevrimdışı (Offline)'} · Veriler bu cihazda saklanır
+        </span>
+      </footer>
+
+      <nav className="bottom-nav" aria-label="Alt menü">
+        <button
+          type="button"
+          className={tab === 'sale' ? 'bnav-btn active' : 'bnav-btn'}
+          aria-current={tab === 'sale' ? 'page' : undefined}
+          onClick={() => switchTab('sale')}
+        >
+          Satış{parkedCarts.length > 0 ? ` (${parkedCarts.length})` : ''}
+        </button>
+        <button
+          type="button"
+          className={tab === 'sales' ? 'bnav-btn active' : 'bnav-btn'}
+          aria-current={tab === 'sales' ? 'page' : undefined}
+          onClick={() => switchTab('sales')}
+        >
+          Rapor
+        </button>
+        <button
+          type="button"
+          className={tab === 'products' ? 'bnav-btn active' : 'bnav-btn'}
+          aria-current={tab === 'products' ? 'page' : undefined}
+          onClick={() => switchTab('products')}
+        >
+          Ürünler
+        </button>
+        <button
+          type="button"
+          className={tab === 'settings' ? 'bnav-btn active' : 'bnav-btn'}
+          aria-current={tab === 'settings' ? 'page' : undefined}
+          onClick={() => switchTab('settings')}
+        >
+          Ayarlar{needRefresh ? ' •' : ''}
+        </button>
+      </nav>
+
+      <ConfirmModal state={confirmState} onClose={() => setConfirmState(null)} />
+    </div>
+  );
+}
