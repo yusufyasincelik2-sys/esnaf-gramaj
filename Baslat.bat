@@ -20,13 +20,18 @@ if not exist "node_modules" (
   )
 )
 
-if not exist "dist\index.html" (
-  echo Derleme bulunamadi, uygulama derleniyor...
+node scripts\needs-build.mjs
+if errorlevel 1 (
+  echo Uygulama guncelleniyor, lutfen bekleyin...
   call npm run build
   if errorlevel 1 (
-    echo [HATA] Derleme basarisiz oldu.
+    if not exist "dist\index.html" (
+      echo [HATA] Derleme basarisiz oldu.
+      pause
+      exit /b 1
+    )
+    echo [UYARI] Guncelleme derlenemedi, onceki surum aciliyor.
     pause
-    exit /b 1
   )
 )
 
