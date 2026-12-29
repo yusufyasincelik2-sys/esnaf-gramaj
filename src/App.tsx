@@ -1,6 +1,7 @@
 ﻿import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useRegisterSW } from 'virtual:pwa-register/react';
+import { useAutoUpdate } from './hooks/useAutoUpdate';
 import { ConfirmModal, type ConfirmOptions } from './components/ConfirmModal';
 import { db, type DraftCart } from './db';
 import { SalePage } from './pages/SalePage';
@@ -52,6 +53,7 @@ export default function App() {
     needRefresh: [needRefresh],
     updateServiceWorker,
   } = useRegisterSW();
+  useAutoUpdate(needRefresh, () => void updateServiceWorker(true));
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
