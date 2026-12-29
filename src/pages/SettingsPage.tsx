@@ -22,7 +22,8 @@ export function SettingsPage(props: {
   askConfirm: (opts: ConfirmOptions, onConfirm: () => void) => void;
 }) {
   const { settings } = props;
-  const formKey = settings ? JSON.stringify(settings) : 'loading';
+  // lastBackupAt is not a form field; taking a backup must not remount the form and drop unsaved input.
+  const formKey = settings ? JSON.stringify({ ...settings, lastBackupAt: undefined }) : 'loading';
   return <SettingsForm key={formKey} {...props} />;
 }
 

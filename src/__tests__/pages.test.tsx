@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultSettings, db, ensureDefaults, type CartItem, type Product, type Sale } from '../db';
 import { ProductsPage } from '../pages/ProductsPage';
 import { SalesPage } from '../pages/SalesPage';
+import { SettingsPage } from '../pages/SettingsPage';
 import { getBusinessDay } from '../utils/date';
 
 const handlers = () => ({ onOk: vi.fn(), onErr: vi.fn(), askConfirm: vi.fn() });
@@ -103,5 +104,21 @@ describe('ProductsPage', () => {
     fireEvent.change(screen.getByLabelText(/Mevcut stok/), { target: { value: '-20' } });
     fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
     await waitFor(() => expect(h.onErr).toHaveBeenCalledWith('Stok gramajı geçersiz.'));
+  });
+});
+
+describe('SettingsPage', () => {
+  it('keeps unsaved input when only the backup date changes', () => {
+    const stats = { categories: 0, products: 0, sales: 0 };
+    const settings = createDefaultSettings();
+    const h = handlers();
+    const { rerender } = render(<SettingsPage {...h} stats={stats} settings={settings} />);
+    fireEvent.change(screen.getByLabelText(/İşletme adı/), { target: { value: 'Test Dükkan' } });
+
+    rerender(<SettingsPage {...h} stats={stats} settings={{ ...settings, lastBackupAt: 123 }} />);
+    expect(screen.getByLabelText(/İşletme adı/)).toHaveValue('Test Dükkan');
+
+    rerender(<SettingsPage {...h} stats={stats} settings={{ ...settings, businessName: 'Yedekten Gelen' }} />);
+    expect(screen.getByLabelText(/İşletme adı/)).toHaveValue('Yedekten Gelen');
   });
 });
