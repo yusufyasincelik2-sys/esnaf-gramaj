@@ -20,6 +20,7 @@ import {
   type PaymentMethod,
   type SplitSecondLegMethod,
 } from '../domain/money';
+import { refundFromClosedDaysInTx } from './cashService';
 import { getBusinessDay } from '../utils/date';
 
 export class InsufficientStockError extends Error {
@@ -239,11 +240,13 @@ export async function completeSale(params: CompleteSaleParams): Promise<Sale> {
   return createdSale;
 }
 
-export async function cancelSale(saleId: string): Promise<Sale> {
+/** refundKurus: cash taken from today's drawer because the sale's day was already closed. */
+export async function cancelSale(saleId: string, dayStartHour = 0): Promise<{ sale: Sale; refundKurus: number }> {
   const now = Date.now();
   let updatedSale: Sale | null = null;
+  let refundKurus = 0;
 
-  await db.transaction('rw', [db.sales, db.products, db.stockMovements], async () => {
+  await db.transaction('rw', [db.sales, db.products, db.stockMovements, db.cashMovements, db.dayClosings], async () => {
     const fresh = await db.sales.get(saleId);
     if (!fresh) throw new Error('Satış kaydı bulunamadı.');
     if (fresh.status === 'cancelled') {
@@ -251,6 +254,16 @@ export async function cancelSale(saleId: string): Promise<Sale> {
     }
 
     await db.sales.update(saleId, { status: 'cancelled', cancelledAt: now });
+    refundKurus = await refundFromClosedDaysInTx(
+      [
+        { businessDay: fresh.businessDay, cashKurus: getSaleCashKurus(fresh) },
+        ...(fresh.creditSettledBusinessDay && (fresh.creditSettledMethod ?? 'cash') === 'cash'
+          ? [{ businessDay: fresh.creditSettledBusinessDay, cashKurus: getSaleCreditKurus(fresh) }]
+          : []),
+      ],
+      `İptal edilen satış #${fresh.saleNo}`,
+      dayStartHour,
+    );
 
     const originalMoves = await db.stockMovements
       .where('saleId')
@@ -289,7 +302,7 @@ export async function cancelSale(saleId: string): Promise<Sale> {
   });
 
   if (!updatedSale) throw new Error('Satış iptal edilemedi.');
-  return updatedSale;
+  return { sale: updatedSale, refundKurus };
 }
 
 export function isSaleCreditSale(sale: Sale): boolean {
@@ -299,6 +312,14 @@ export function isSaleCreditSale(sale: Sale): boolean {
 /** Open credit from before the customer ledger, or one never matched to a customer. */
 export function isOpenUnassignedCredit(sale: Sale): boolean {
   return sale.status !== 'cancelled' && isSaleCreditSale(sale) && !sale.creditSettledAt && !sale.customerId;
+}
+
+/** Cash received at the time of the sale. */
+export function getSaleCashKurus(sale: Sale): number {
+  if (sale.splitPayments && sale.splitPayments.length > 0) {
+    return sale.splitPayments.filter(sp => sp.method === 'cash').reduce((s, sp) => s + sp.amountKurus, 0);
+  }
+  return sale.paymentMethod === 'cash' ? sale.totalKurus : 0;
 }
 
 export function getSaleCreditKurus(sale: Sale): number {

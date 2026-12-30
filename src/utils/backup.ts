@@ -55,7 +55,7 @@ async function streamTableJsonArray<T extends { id: string }>(table: Table<T, st
 
 /** Build a chunked JSON Blob without allocating one monolithic JSON string in memory. */
 export async function createChunkedBackupBlob(exportedAt = Date.now()): Promise<Blob> {
-  const [categories, products, cart, settings, counters, customers, creditPayments] = await Promise.all([
+  const [categories, products, cart, settings, counters, customers, creditPayments, cashMovements, dayClosings] = await Promise.all([
     db.categories.toArray(),
     db.products.toArray(),
     db.cart.toArray(),
@@ -63,6 +63,8 @@ export async function createChunkedBackupBlob(exportedAt = Date.now()): Promise<
     db.counters.toArray(),
     db.customers.toArray(),
     db.creditPayments.toArray(),
+    db.cashMovements.toArray(),
+    db.dayClosings.toArray(),
   ]);
 
   const salesParts = await streamTableJsonArray(db.sales);
@@ -77,6 +79,8 @@ export async function createChunkedBackupBlob(exportedAt = Date.now()): Promise<
     `"counters":${JSON.stringify(counters)},`,
     `"customers":${JSON.stringify(customers)},`,
     `"creditPayments":${JSON.stringify(creditPayments)},`,
+    `"cashMovements":${JSON.stringify(cashMovements)},`,
+    `"dayClosings":${JSON.stringify(dayClosings)},`,
     `"sales":`,
     ...salesParts,
     `,"stockMovements":`,
@@ -88,7 +92,7 @@ export async function createChunkedBackupBlob(exportedAt = Date.now()): Promise<
 }
 
 export async function createBackupPayload(): Promise<BackupPayload> {
-  const [categories, products, cart, settings, sales, stockMovements, counters, customers, creditPayments] = await Promise.all([
+  const [categories, products, cart, settings, sales, stockMovements, counters, customers, creditPayments, cashMovements, dayClosings] = await Promise.all([
     db.categories.toArray(),
     db.products.toArray(),
     db.cart.toArray(),
@@ -98,12 +102,14 @@ export async function createBackupPayload(): Promise<BackupPayload> {
     db.counters.toArray(),
     db.customers.toArray(),
     db.creditPayments.toArray(),
+    db.cashMovements.toArray(),
+    db.dayClosings.toArray(),
   ]);
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     app: 'esnaf-gramaj',
     exportedAt: Date.now(),
-    data: { categories, products, cart, settings, sales, stockMovements, counters, customers, creditPayments },
+    data: { categories, products, cart, settings, sales, stockMovements, counters, customers, creditPayments, cashMovements, dayClosings },
   };
 }
 
@@ -190,6 +196,8 @@ export async function restoreBackupWithSafety(payload: BackupPayload): Promise<{
       await bulkPutChunked(db.counters, reseededCounters);
       await bulkPutChunked(db.customers, payload.data.customers);
       await bulkPutChunked(db.creditPayments, payload.data.creditPayments);
+      await bulkPutChunked(db.cashMovements, payload.data.cashMovements);
+      await bulkPutChunked(db.dayClosings, payload.data.dayClosings);
     },
   );
 

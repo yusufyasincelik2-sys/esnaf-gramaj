@@ -136,6 +136,44 @@ export interface CreditPayment {
   cancelledAt?: number;
 }
 
+export type CashMovementType = 'expense' | 'withdrawal' | 'deposit' | 'refund';
+
+/** Cash put into or taken out of the drawer apart from sales. Never deleted, only cancelled. */
+export interface CashMovement {
+  id: string;
+  type: CashMovementType;
+  amountKurus: number;
+  businessDay: string;
+  note?: string;
+  /** Closed day whose cancelled sale or payment was handed back. */
+  refundForDay?: string;
+  createdAt: number;
+  cancelledAt?: number;
+}
+
+/** Totals as they were when the day was closed; later changes never touch them. */
+export interface DayClosing {
+  id: string; // same as businessDay, so a day can only be closed once
+  businessDay: string;
+  openingKurus: number;
+  cashSalesKurus: number;
+  cashCollectedKurus: number;
+  depositsKurus: number;
+  expensesKurus: number;
+  withdrawalsKurus: number;
+  refundsKurus: number;
+  expectedKurus: number;
+  countedKurus: number;
+  takenKurus: number;
+  revenueKurus: number;
+  cardKurus: number;
+  transferKurus: number;
+  creditGivenKurus: number;
+  saleCount: number;
+  note?: string;
+  closedAt: number;
+}
+
 export interface Settings {
   id: 'main';
   businessName: string;
@@ -167,6 +205,8 @@ export class EsnafDB extends Dexie {
   counters!: Table<CounterEntry, string>;
   customers!: Table<Customer, string>;
   creditPayments!: Table<CreditPayment, string>;
+  cashMovements!: Table<CashMovement, string>;
+  dayClosings!: Table<DayClosing, string>;
 
   constructor() {
     super('esnaf-gramaj-db');
@@ -235,6 +275,10 @@ export class EsnafDB extends Dexie {
       sales: 'id, &saleNo, createdAt, businessDay, paymentMethod, status, creditSettledBusinessDay, customerId',
       customers: 'id, name',
       creditPayments: 'id, customerId, businessDay, createdAt',
+    });
+    this.version(7).stores({
+      cashMovements: 'id, businessDay',
+      dayClosings: 'id',
     });
 
     this.on('versionchange', () => {

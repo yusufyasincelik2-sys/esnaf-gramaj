@@ -160,7 +160,7 @@ describe('Security & Backup Validation (BUG-05, BUG-06)', () => {
       },
     });
     const migrated = parseAndMigrateBackupStrict(v2Json);
-    expect(migrated.schemaVersion).toBe(6);
+    expect(migrated.schemaVersion).toBe(7);
     expect(migrated.data.sales[0]?.roundingKurus).toBe(0);
     expect(migrated.data.sales[0]?.discountKurus).toBe(0);
     expect(migrated.data.sales[0]?.totalKurus).toBe(4000);

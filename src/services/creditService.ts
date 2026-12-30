@@ -1,6 +1,7 @@
 import { db, uid, type CreditPayment, type CreditSettleMethod, type Customer, type Sale } from '../db';
 import { formatKurus, normalizeTr } from '../domain/money';
 import { getBusinessDay } from '../utils/date';
+import { refundFromClosedDaysInTx } from './cashService';
 import { getSaleCreditKurus, isOpenUnassignedCredit } from './saleService';
 
 /** Debt = credit sales - payments. Computed from records on every read, never stored. */
@@ -125,12 +126,20 @@ export async function addCreditPayment(input: {
   return payment;
 }
 
-export async function cancelCreditPayment(paymentId: string): Promise<void> {
-  await db.transaction('rw', db.creditPayments, async () => {
+/** Returns the cash taken from today's drawer when the payment's day was already closed. */
+export async function cancelCreditPayment(paymentId: string, dayStartHour = 0): Promise<number> {
+  return db.transaction('rw', [db.customers, db.creditPayments, db.cashMovements, db.dayClosings], async () => {
     const payment = await db.creditPayments.get(paymentId);
     if (!payment) throw new Error('Tahsilat bulunamadı.');
     if (payment.cancelledAt) throw new Error('Bu tahsilat zaten iptal edilmiş.');
     await db.creditPayments.update(paymentId, { cancelledAt: Date.now() });
+    if (payment.method !== 'cash') return 0;
+    const customer = await db.customers.get(payment.customerId);
+    return refundFromClosedDaysInTx(
+      [{ businessDay: payment.businessDay, cashKurus: payment.amountKurus }],
+      `İptal edilen tahsilat (${customer?.name ?? 'Müşteri'})`,
+      dayStartHour,
+    );
   });
 }
 

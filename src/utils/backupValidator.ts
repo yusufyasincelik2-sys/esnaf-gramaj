@@ -3,10 +3,12 @@ import {
   DEFAULT_QUICK_WEIGHTS,
   DEFAULT_TARE_PRESETS,
   type CartItem,
+  type CashMovement,
   type Category,
   type CounterEntry,
   type CreditPayment,
   type Customer,
+  type DayClosing,
   type DraftCart,
   type Product,
   type Sale,
@@ -14,7 +16,7 @@ import {
   type StockMovement,
 } from '../db';
 
-export const CURRENT_SCHEMA_VERSION = 6;
+export const CURRENT_SCHEMA_VERSION = 7;
 export const WARN_BACKUP_BYTES = 25 * 1024 * 1024; // 25 MB warning threshold
 export const MAX_BACKUP_BYTES = 64 * 1024 * 1024; // 64 MB hard ceiling
 export const MAX_NESTING_DEPTH = 16;
@@ -27,6 +29,8 @@ const MAX_STOCK_MOVEMENTS = 200_000;
 const MAX_COUNTERS = 10_000;
 const MAX_CUSTOMERS = 20_000;
 const MAX_CREDIT_PAYMENTS = 200_000;
+const MAX_CASH_MOVEMENTS = 200_000;
+const MAX_DAY_CLOSINGS = 20_000;
 
 export interface BackupData {
   categories: Category[];
@@ -38,6 +42,8 @@ export interface BackupData {
   counters: CounterEntry[];
   customers: Customer[];
   creditPayments: CreditPayment[];
+  cashMovements: CashMovement[];
+  dayClosings: DayClosing[];
 }
 
 export interface BackupPayload {
@@ -271,6 +277,56 @@ function normalizeCreditPayment(raw: unknown): CreditPayment {
   };
 }
 
+function asDay(v: unknown, field: string): string {
+  const day = asNonEmptyString(v, field);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error(`Yedek dosyasında geçersiz tarih: ${field}`);
+  return day;
+}
+
+function normalizeCashMovement(raw: unknown): CashMovement {
+  if (!isRecord(raw)) throw new Error('Kasa hareketi kaydı bozuk.');
+  const amountKurus = asFiniteInt(raw.amountKurus);
+  if (amountKurus <= 0) throw new Error('Yedek dosyasında geçersiz kasa hareketi tutarı var.');
+  return {
+    id: asNonEmptyString(raw.id, 'cashMovement.id'),
+    type: asEnum(raw.type, ['expense', 'withdrawal', 'deposit', 'refund'] as const),
+    amountKurus,
+    businessDay: asDay(raw.businessDay, 'cashMovement.businessDay'),
+    ...(typeof raw.note === 'string' && raw.note ? { note: raw.note } : {}),
+    ...(raw.refundForDay !== undefined ? { refundForDay: asDay(raw.refundForDay, 'cashMovement.refundForDay') } : {}),
+    createdAt: asFiniteInt(raw.createdAt),
+    ...(typeof raw.cancelledAt === 'number' && Number.isFinite(raw.cancelledAt)
+      ? { cancelledAt: Math.trunc(raw.cancelledAt) }
+      : {}),
+  };
+}
+
+function normalizeDayClosing(raw: unknown): DayClosing {
+  if (!isRecord(raw)) throw new Error('Gün sonu kaydı bozuk.');
+  const businessDay = asDay(raw.businessDay, 'dayClosing.businessDay');
+  return {
+    id: businessDay,
+    businessDay,
+    openingKurus: asFiniteInt(raw.openingKurus),
+    cashSalesKurus: asFiniteInt(raw.cashSalesKurus),
+    cashCollectedKurus: asFiniteInt(raw.cashCollectedKurus),
+    depositsKurus: asFiniteInt(raw.depositsKurus),
+    expensesKurus: asFiniteInt(raw.expensesKurus),
+    withdrawalsKurus: asFiniteInt(raw.withdrawalsKurus),
+    refundsKurus: asFiniteInt(raw.refundsKurus),
+    expectedKurus: asFiniteInt(raw.expectedKurus),
+    countedKurus: asFiniteInt(raw.countedKurus),
+    takenKurus: asFiniteInt(raw.takenKurus),
+    revenueKurus: asFiniteInt(raw.revenueKurus),
+    cardKurus: asFiniteInt(raw.cardKurus),
+    transferKurus: asFiniteInt(raw.transferKurus),
+    creditGivenKurus: asFiniteInt(raw.creditGivenKurus),
+    saleCount: asFiniteInt(raw.saleCount),
+    ...(typeof raw.note === 'string' && raw.note ? { note: raw.note } : {}),
+    closedAt: asFiniteInt(raw.closedAt),
+  };
+}
+
 /** Optional table: missing in older backups, but never silently dropped when malformed. */
 function readTable<T>(value: unknown, label: string, max: number, normalize: (raw: unknown) => T): T[] {
   if (value === undefined) return [];
@@ -471,6 +527,8 @@ export function parseAndMigrateBackupStrict(rawText: string): BackupPayload {
       sales,
       customers,
       creditPayments,
+      cashMovements: readTable(rawData.cashMovements, 'kasa hareketi', MAX_CASH_MOVEMENTS, normalizeCashMovement),
+      dayClosings: readTable(rawData.dayClosings, 'gün sonu', MAX_DAY_CLOSINGS, normalizeDayClosing),
       stockMovements: Array.isArray(rawData.stockMovements) ? rawData.stockMovements.map(normalizeStockMovement) : [],
       counters: Array.isArray(rawData.counters) ? rawData.counters.map(normalizeCounter) : [],
     },
