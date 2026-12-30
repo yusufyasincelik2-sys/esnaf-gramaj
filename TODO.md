@@ -88,3 +88,9 @@ Kalan riskler:
 - [x] Rapor, CSV, fiş ve yedekleme (yedek sürümü 6; eski yedekler yüklenir, yeni yedekler eski sürümde açılmaz).
 - [x] **Doğrulama:** `npm test` (5 dosya, 37 test), `npm run lint` ve `npm run build` temiz; telefon boyutunda tarayıcıda denendi.
 - [ ] Gerçek telefonda ve çevrimdışı deneme.
+
+## Kasa ve Gün Sonu (30 Aralık 2026)
+- [x] Gider, kasadan alma ve kasaya koyma kayıtları (`EsnafDB` v7: `cashMovements`, `dayClosings`).
+- [x] Gün sonu kapanışı, kasa farkı, ertesi güne devir, kapanış geçmişi; "Hızlı Kasa Sayımı" yerine Rapor > Kasa ve Gün Sonu.
+- [x] Kapanmış günün iptallerinde bugünkü kasadan iade. Yedek sürümü 7.
+- [x] **Doğrulama:** `npm test` (7 dosya, 49 test), `npm run lint` ve `npm run build` temiz; telefon boyutunda tarayıcıda denendi.

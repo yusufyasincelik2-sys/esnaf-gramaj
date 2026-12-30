@@ -40,3 +40,11 @@ Bu dosya projede alınan teknik/ürün kararlarını sabitler. Farklı AI'lar ay
 - Tahsilat alındığı günün kasasına girer, ciroya eklenmez
 - Müşteriye bağlı veresiye satışlar arşivlenmez (bakiye bunlardan hesaplanır)
 - Eski notlu veresiyeler otomatik bağlanmaz; müşteriyi kullanıcı seçer
+
+## 7) Kasa ve gün sonu
+- Kasa yalnızca nakdi izler: `gün başı + nakit satış + nakit tahsilat + kasaya konan − gider − kasadan alınan − iade`
+- Gün kapanışı o anki toplamları saklar; sonraki değişiklikler kapanışı bozmaz
+- Kapanan gün ve öncesi kilitlenir (gider/kasa kaydı eklenmez, iptal edilmez); yalnızca son kapanış yeniden açılabilir
+- Kapanmış güne ait nakit satış veya tahsilat iptal edilirse iade bugünkü kasadan düşülür
+- Sayımdan sonra kasada kalan, bir sonraki günün gün başı nakdi olur; arada kapatılmamış gün varsa tahmin edilmez
+- Gider tahmini kârdan düşülmez (toptancı ödemesi alış fiyatıyla iki kez sayılırdı)
