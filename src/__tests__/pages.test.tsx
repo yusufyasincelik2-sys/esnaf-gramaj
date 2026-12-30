@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultSettings, db, ensureDefaults, type CartItem, type Product, type Sale } from '../db';
+import { CashPage } from '../pages/CashPage';
 import { CreditPage } from '../pages/CreditPage';
 import { ProductsPage } from '../pages/ProductsPage';
 import { SalesPage } from '../pages/SalesPage';
@@ -148,5 +149,27 @@ describe('CreditPage', () => {
     expect(whatsAppPhone('+90 555 123 45 67')).toBe('905551234567');
     expect(whatsAppPhone('0212 123 45 67')).toBe('');
     expect(whatsAppPhone(undefined)).toBe('');
+  });
+});
+
+describe('CashPage', () => {
+  it('records an expense, shows the shortage and closes the day', async () => {
+    await db.sales.add(cashSale(1, 'Kaşar', 100_000));
+    const h = handlers();
+    render(<CashPage {...h} askConfirm={(_, confirm) => confirm()} />);
+
+    fireEvent.change(await screen.findByLabelText('Tutar (TL, nakit)'), { target: { value: '250' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Toptancı' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+    await waitFor(() => expect(h.onOk).toHaveBeenCalledWith('Gider: 250,00 TL kaydedildi.'));
+
+    fireEvent.change(screen.getByLabelText(/Gün başında/), { target: { value: '500' } });
+    fireEvent.change(screen.getByLabelText(/Şimdi saydığınız/), { target: { value: '1.240' } });
+    expect(await screen.findByText('10,00 TL eksik')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Günü Kapat' }));
+
+    expect(await screen.findByText('Yeniden Aç')).toBeInTheDocument();
+    expect(await db.dayClosings.toArray()).toMatchObject([{ expectedKurus: 125_000, countedKurus: 124_000 }]);
+    expect(h.onErr).not.toHaveBeenCalled();
   });
 });

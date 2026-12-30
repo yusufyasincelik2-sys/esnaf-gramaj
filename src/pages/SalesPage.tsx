@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import type { ConfirmOptions } from '../components/ConfirmModal';
 import { SettleCreditModal } from '../components/credit/SettleCreditModal';
@@ -11,9 +11,9 @@ import {
   formatKurus,
   formatPrice10k,
   normalizeTr,
-  parseTlScaled,
 } from '../domain/money';
 import { summarizeSales } from '../domain/summarizeSales';
+import { useToday } from '../hooks/useToday';
 import { cancelSale, getSaleCreditKurus, isOpenUnassignedCredit, isSaleCreditSale } from '../services/saleService';
 import { formatDateTimeTr, formatDayTr, getBusinessDay, shiftDay } from '../utils/date';
 import { copyTextSafely, csvEscape, downloadBlob } from '../utils/download';
@@ -29,23 +29,8 @@ export function SalesPage(props: {
   askConfirm: (opts: ConfirmOptions, onConfirm: () => void) => void;
 }) {
   const { settings, onOk, onErr, askConfirm } = props;
-  const [nowTs, setNowTs] = useState(() => Date.now());
   const dayStartHour = settings?.dayStartHour ?? 0;
-
-  useEffect(() => {
-    const refresh = () => setNowTs(Date.now());
-    const onVis = () => {
-      if (document.visibilityState === 'visible') refresh();
-    };
-    const timer = setInterval(refresh, 60_000);
-    document.addEventListener('visibilitychange', onVis);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVis);
-    };
-  }, []);
-
-  const todayDay = getBusinessDay(nowTs, dayStartHour);
+  const todayDay = useToday(dayStartHour);
   const yesterdayDay = shiftDay(todayDay, -1);
   const last7Start = shiftDay(todayDay, -6);
 
@@ -58,11 +43,6 @@ export function SalesPage(props: {
   const [receiptSale, setReceiptSale] = useState<Sale | null>(null);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [settlingSale, setSettlingSale] = useState<Sale | null>(null);
-
-  // Optional end-of-day cash count (collapsed by default)
-  const [cashCountOpen, setCashCountOpen] = useState(false);
-  const [openingCashInput, setOpeningCashInput] = useState('');
-  const [countedCashInput, setCountedCashInput] = useState('');
 
   const effectiveRange = useMemo(() => {
     if (preset === 'today') return { from: todayDay, to: todayDay };
@@ -153,19 +133,11 @@ export function SalesPage(props: {
     return total;
   }, [wasteMovements, dayStartHour, effectiveRange.from, effectiveRange.to]);
 
-  // Totals and cash count cover the whole period; the search box only narrows the list below.
+  // Totals cover the whole period; the search box only narrows the list below.
   const summary = useMemo(
     () => summarizeSales(rangeSales, effectiveRange, settings?.estimatedVatPercent ?? 0, rangePayments),
     [rangeSales, rangePayments, effectiveRange, settings?.estimatedVatPercent],
   );
-
-  const cashCountResult = useMemo(() => {
-    const opening = openingCashInput.trim() ? parseTlScaled(openingCashInput, 2) : 0;
-    const counted = countedCashInput.trim() ? parseTlScaled(countedCashInput, 2) : null;
-    if (opening === null || opening < 0 || counted === null || counted < 0) return null;
-    const expected = opening + summary.cashTotal;
-    return { expected, diff: counted - expected };
-  }, [openingCashInput, countedCashInput, summary.cashTotal]);
 
   const handleCancelSale = (sale: Sale) => {
     if (sale.status === 'cancelled') return;
@@ -178,8 +150,12 @@ export function SalesPage(props: {
       },
       async () => {
         try {
-          await cancelSale(sale.id);
-          onOk(`#${sale.saleNo} iptal edildi.`);
+          const { refundKurus } = await cancelSale(sale.id, dayStartHour);
+          onOk(
+            refundKurus > 0
+              ? `#${sale.saleNo} iptal edildi. Günü kapandığı için ${formatKurus(refundKurus)} bugünkü kasadan iade yazıldı.`
+              : `#${sale.saleNo} iptal edildi.`,
+          );
         } catch (err) {
           onErr(err instanceof Error ? err.message : 'Satış iptal edilemedi.');
         }
@@ -361,7 +337,7 @@ export function SalesPage(props: {
       <div className="sales-page">
       <section className="panel">
         <div className="panel-header">
-          <h2>Satış Raporu & Gün Sonu Özeti</h2>
+          <h2>Satış Raporu</h2>
           <div className="banner-actions">
             <button type="button" className="btn small" onClick={exportCsv}>
               CSV İndir
@@ -518,52 +494,6 @@ export function SalesPage(props: {
             </div>
           </div>
         )}
-
-        <div className="cash-count-wrap">
-          <button
-            type="button"
-            className="btn small"
-            aria-expanded={cashCountOpen}
-            onClick={() => setCashCountOpen(v => !v)}
-          >
-            {cashCountOpen ? 'Hızlı Kasa Sayımını Gizle' : 'Hızlı Kasa Sayımı (Opsiyonel)'}
-          </button>
-          {cashCountOpen && (
-            <div className="cash-count-box">
-              <div className="field-row">
-                <label className="field" style={{ flex: 1, marginBottom: 0 }}>
-                  <span className="label">Gün Başı Nakit (TL)</span>
-                  <input
-                    className="input"
-                    inputMode="decimal"
-                    placeholder="örn. 500"
-                    value={openingCashInput}
-                    onChange={e => setOpeningCashInput(e.target.value)}
-                  />
-                </label>
-                <label className="field" style={{ flex: 1, marginBottom: 0 }}>
-                  <span className="label">Kasada Sayılan Nakit (TL)</span>
-                  <input
-                    className="input"
-                    inputMode="decimal"
-                    placeholder="örn. 2450"
-                    value={countedCashInput}
-                    onChange={e => setCountedCashInput(e.target.value)}
-                  />
-                </label>
-              </div>
-              {cashCountResult && (
-                <div className="tare-summary" style={{ marginTop: 10 }}>
-                  Beklenen Nakit: <strong>{formatKurus(cashCountResult.expected)}</strong> · Fark:{' '}
-                  <strong style={{ color: cashCountResult.diff < 0 ? 'var(--danger)' : 'var(--green)' }}>
-                    {cashCountResult.diff > 0 ? '+' : ''}
-                    {formatKurus(cashCountResult.diff)}
-                  </strong>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
       </section>
 
       <section className="panel">

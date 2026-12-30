@@ -91,11 +91,11 @@ export function CustomerDetail(props: {
     askConfirm(
       {
         title: 'Tahsilat İptali',
-        message: `${formatKurus(p.amountKurus)} tahsilat iptal edilsin mi?\nTutar müşterinin borcuna geri eklenir, kayıt dökümde iptal olarak kalır.`,
+        message: `${formatKurus(p.amountKurus)} tahsilat iptal edilsin mi?\nTutar müşterinin borcuna geri eklenir, kayıt dökümde iptal olarak kalır. Nakit alındığı gün kapatıldıysa iade bugünkü kasadan düşülür.`,
         confirmLabel: 'Tahsilatı İptal Et',
         danger: true,
       },
-      () => void run(() => cancelCreditPayment(p.id), 'Tahsilat iptal edildi.', 'Tahsilat iptal edilemedi.'),
+      () => void run(() => cancelCreditPayment(p.id, settings?.dayStartHour), 'Tahsilat iptal edildi.', 'Tahsilat iptal edilemedi.'),
     );
 
   const handleSaveCustomer = async (e: React.FormEvent) => {

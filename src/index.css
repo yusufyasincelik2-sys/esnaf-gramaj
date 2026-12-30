@@ -552,10 +552,6 @@ input[type="checkbox"]:focus-visible, .color-input:focus-visible {
 .change-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .change-result { margin-top: 8px; font-size: 17px; }
 
-.cash-count-wrap { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
-.cash-count-box {
-  margin-top: 10px; padding: 12px; border-radius: 10px; background: #f8fbf9; border: 1px solid #d5e4d8;
-}
 
 .storage-status {
   margin-top: 12px; padding: 10px 12px; border-radius: 10px;
@@ -742,3 +738,9 @@ input[type="checkbox"]:focus-visible, .color-input:focus-visible {
 .balance.owes { color: var(--danger); }
 .balance.in-credit { color: var(--green); }
 .balance-caption { font-size: 13px; color: var(--muted); font-weight: 600; }
+
+/* Cash drawer and day closing */
+.cash-rows { margin: 14px 0; }
+.cash-rows > div { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.cash-rows dt { color: var(--muted); font-weight: 600; }
+.cash-rows dd { margin: 0; font-weight: 800; text-align: right; }

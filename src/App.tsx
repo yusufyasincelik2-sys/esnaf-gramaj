@@ -9,7 +9,7 @@ import { isOpenUnassignedCredit, isSaleCreditSale } from './services/saleService
 import { exportAndDownloadBackup } from './utils/backup';
 import { getBusinessDay } from './utils/date';
 
-const SalesPage = lazy(() => import('./pages/SalesPage').then(m => ({ default: m.SalesPage })));
+const ReportsPage = lazy(() => import('./pages/ReportsPage').then(m => ({ default: m.ReportsPage })));
 const ProductsPage = lazy(() => import('./pages/ProductsPage').then(m => ({ default: m.ProductsPage })));
 const CreditPage = lazy(() => import('./pages/CreditPage').then(m => ({ default: m.CreditPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then(m => ({ default: m.SettingsPage })));
@@ -377,7 +377,7 @@ export default function App() {
         {tab !== 'sale' && (
           <Suspense fallback={<div className="panel">Yükleniyor...</div>}>
             {tab === 'sales' && (
-              <SalesPage settings={settings} onOk={showOk} onErr={showErr} askConfirm={askConfirm} />
+              <ReportsPage settings={settings} onOk={showOk} onErr={showErr} askConfirm={askConfirm} />
             )}
             {tab === 'credit' && (
               <CreditPage settings={settings} onOk={showOk} onErr={showErr} askConfirm={askConfirm} />
