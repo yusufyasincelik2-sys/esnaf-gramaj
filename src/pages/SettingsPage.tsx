@@ -3,6 +3,7 @@ import type { ConfirmOptions } from '../components/ConfirmModal';
 import { db, DEFAULT_QUICK_WEIGHTS, DEFAULT_TARE_PRESETS, type Settings } from '../db';
 import type { CashRoundingMode } from '../domain/money';
 import { exportSalesArchive, pruneArchivedSales, restoreSalesArchive } from '../utils/archive';
+import { BackupFolderPanel } from '../components/BackupFolderPanel';
 import {
   exportAndDownloadBackup,
   parseAndMigrateBackupStrict,
@@ -481,6 +482,8 @@ function SettingsForm(props: {
             {settings?.lastBackupAt ? formatDateTimeTr(settings.lastBackupAt) : 'Henüz yedek alınmadı'}
           </strong>
         </p>
+
+        <BackupFolderPanel onOk={onOk} onErr={onErr} />
 
         <div className="backup-actions">
           <button type="button" className="btn primary btn-lg" onClick={handleExport}>

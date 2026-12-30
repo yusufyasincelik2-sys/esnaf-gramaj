@@ -1,6 +1,7 @@
 import type { DayClosing, Settings } from '../../db';
 import { formatKurus } from '../../domain/money';
 import { closingDifference, closingLeftInDrawer, reopenDay } from '../../services/cashService';
+import { saveBackup } from '../../utils/backupFolder';
 import { formatDateTimeTr, formatDayTr } from '../../utils/date';
 import { copyTextSafely } from '../../utils/download';
 import type { ConfirmOptions } from '../ConfirmModal';
@@ -50,6 +51,15 @@ export function DayClosingSummary(props: {
     else onErr('Panoya kopyalanamadı.');
   };
 
+  const handleBackup = async () => {
+    try {
+      const message = await saveBackup();
+      if (message) onOk(message);
+    } catch {
+      onErr('Yedek oluşturulamadı.');
+    }
+  };
+
   const handleReopen = () =>
     askConfirm(
       {
@@ -76,6 +86,16 @@ export function DayClosingSummary(props: {
             Kapanıştan sonra kasa {formatKurus(Math.abs(changedKurus))} {changedKurus > 0 ? 'arttı' : 'azaldı'}. Günü
             yeniden açıp tekrar kapatın.
           </span>
+        </div>
+      )}
+      {canReopen && (settings?.lastBackupAt ?? 0) < c.closedAt && (
+        <div className="banner warn" role="status">
+          <span>Bu kapanışın yedeği henüz alınmadı.</span>
+          <div className="banner-actions">
+            <button type="button" className="btn small primary" onClick={() => void handleBackup()}>
+              Yedek Al
+            </button>
+          </div>
         </div>
       )}
       <div className="stat-card stat-main">

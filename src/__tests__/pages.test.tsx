@@ -169,6 +169,7 @@ describe('CashPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Günü Kapat' }));
 
     expect(await screen.findByText('Yeniden Aç')).toBeInTheDocument();
+    expect(screen.getByText('Bu kapanışın yedeği henüz alınmadı.')).toBeInTheDocument();
     expect(await db.dayClosings.toArray()).toMatchObject([{ expectedKurus: 125_000, countedKurus: 124_000 }]);
     expect(h.onErr).not.toHaveBeenCalled();
   });

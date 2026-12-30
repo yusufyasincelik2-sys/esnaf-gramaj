@@ -6,8 +6,9 @@ import { ConfirmModal, type ConfirmOptions } from './components/ConfirmModal';
 import { db, type DraftCart } from './db';
 import { SalePage } from './pages/SalePage';
 import { isOpenUnassignedCredit, isSaleCreditSale } from './services/saleService';
-import { exportAndDownloadBackup } from './utils/backup';
-import { getBusinessDay } from './utils/date';
+import { useDailyFolderBackup } from './hooks/useDailyFolderBackup';
+import { saveBackup } from './utils/backupFolder';
+import { formatDateTimeTr, getBusinessDay } from './utils/date';
 
 const ReportsPage = lazy(() => import('./pages/ReportsPage').then(m => ({ default: m.ReportsPage })));
 const ProductsPage = lazy(() => import('./pages/ProductsPage').then(m => ({ default: m.ProductsPage })));
@@ -208,19 +209,22 @@ export default function App() {
     [tab, productsDirty, askConfirm],
   );
 
+  const folderIssue = useDailyFolderBackup(settings, salesCount > 0);
+
   const showBackupReminder = useMemo(() => {
     if (dismissedBackupReminder || !settings) return false;
+    if (folderIssue) return true;
     if (settings.creditEnabled && creditRecordsSinceBackup >= 5) return true;
     if (!settings.lastBackupAt) {
       return salesCount >= 20 || firstDaysCount >= 3;
     }
     return nowTs - settings.lastBackupAt > SEVEN_DAYS_MS;
-  }, [dismissedBackupReminder, settings, creditRecordsSinceBackup, salesCount, firstDaysCount, nowTs]);
+  }, [dismissedBackupReminder, settings, folderIssue, creditRecordsSinceBackup, salesCount, firstDaysCount, nowTs]);
 
   const quickBackup = async () => {
     try {
-      const filename = await exportAndDownloadBackup();
-      showOk(`Yedek indirildi: ${filename}`);
+      const message = await saveBackup();
+      if (message) showOk(message);
     } catch {
       showErr('Yedek oluşturulamadı.');
     }
@@ -347,11 +351,11 @@ export default function App() {
       {showBackupReminder && (
         <div className="banner warn" role="status">
           <span>
-            {settings?.creditEnabled && creditRecordsSinceBackup >= 5
+            {folderIssue ?? (settings?.creditEnabled && creditRecordsSinceBackup >= 5
               ? `Son yedeklemeden bu yana ${creditRecordsSinceBackup} yeni veresiye kaydı yapıldı. Yedek almanız önerilir.`
               : settings?.lastBackupAt
                 ? 'Son yedeklemenin üzerinden 7 günden fazla geçti. Veri güvenliği için yedek almanız önerilir.'
-                : 'Henüz yedek almadınız. Verilerinizi korumak için yedek indirmeniz önerilir.'}
+                : 'Henüz yedek almadınız. Verilerinizi korumak için yedek indirmeniz önerilir.')}
           </span>
           <div className="banner-actions">
             <button type="button" className="btn small primary" onClick={() => void quickBackup()}>
@@ -408,7 +412,8 @@ export default function App() {
 
       <footer className="footer">
         <span>
-          {isOnline ? 'Çevrimiçi' : 'Çevrimdışı (Offline)'} · Veriler bu cihazda saklanır
+          {isOnline ? 'Çevrimiçi' : 'Çevrimdışı (Offline)'} · Veriler bu cihazda saklanır · Son yedek:{' '}
+          {settings?.lastBackupAt ? formatDateTimeTr(settings.lastBackupAt) : 'yok'}
         </span>
       </footer>
 

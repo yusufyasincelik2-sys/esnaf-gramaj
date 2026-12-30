@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Settings } from '../../db';
 import { formatKurus, parseTlScaled } from '../../domain/money';
 import { closeDay, type CashDay } from '../../services/cashService';
+import { backupToFolder } from '../../utils/backupFolder';
 import { formatDayTr } from '../../utils/date';
 import type { ConfirmOptions } from '../ConfirmModal';
 
@@ -68,7 +69,11 @@ export function DayClosingForm(props: {
             note,
             dayStartHour: settings?.dayStartHour,
           });
-          onOk(`${formatDayTr(cash.businessDay)} kapatıldı.`);
+          // Without a chosen folder the closing summary shows a backup button instead
+          const backup = await backupToFolder({ mayAsk: true }).catch(() => null);
+          onOk(
+            `${formatDayTr(cash.businessDay)} kapatıldı.${backup?.status === 'saved' ? ' Yedek klasöre kaydedildi.' : ''}`,
+          );
         } catch (err) {
           onErr(err instanceof Error ? err.message : 'Gün kapatılamadı.');
         }

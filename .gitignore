@@ -23,3 +23,7 @@ dist-ssr
 *.sln
 *.sw?
 .claude/
+
+# Backups, archives and exports contain customer data
+esnaf-*.json
+esnaf-*.csv
