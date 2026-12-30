@@ -94,3 +94,8 @@ Kalan riskler:
 - [x] Gün sonu kapanışı, kasa farkı, ertesi güne devir, kapanış geçmişi; "Hızlı Kasa Sayımı" yerine Rapor > Kasa ve Gün Sonu.
 - [x] Kapanmış günün iptallerinde bugünkü kasadan iade. Yedek sürümü 7.
 - [x] **Doğrulama:** `npm test` (7 dosya, 49 test), `npm run lint` ve `npm run build` temiz; telefon boyutunda tarayıcıda denendi.
+
+## Otomatik Yedek (30 Aralık 2026)
+- [x] Seçilen klasöre doğrulanmış yedek (gün kapanışı ve günün ilk açılışı), gün kapanışında yedek uyarısı, altta son yedek zamanı.
+- [x] **Doğrulama:** `npm test` (8 dosya, 55 test), `npm run lint` ve `npm run build` temiz; tarayıcının kendi dosya alanıyla denendi.
+- [ ] Gerçek klasör seçme penceresi ve izin sorusuyla Edge'de deneme.

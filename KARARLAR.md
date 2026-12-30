@@ -48,3 +48,10 @@ Bu dosya projede alınan teknik/ürün kararlarını sabitler. Farklı AI'lar ay
 - Kapanmış güne ait nakit satış veya tahsilat iptal edilirse iade bugünkü kasadan düşülür
 - Sayımdan sonra kasada kalan, bir sonraki günün gün başı nakdi olur; arada kapatılmamış gün varsa tahmin edilmez
 - Gider tahmini kârdan düşülmez (toptancı ödemesi alış fiyatıyla iki kez sayılırdı)
+
+## 8) Otomatik yedek
+- Klasöre yazma yalnızca klasör seçmeyi destekleyen tarayıcılarda (bilgisayarda Edge/Chrome) çalışır; diğerlerinde gün kapanışında hatırlatılır
+- Yedek, gün kapatılınca ve günün ilk açılışında yazılır; geri okunup doğrulanmadan alınmış sayılmaz
+- Her yedek ayrı dosyadır. Uygulama yalnızca bu cihazın yazdığı eski dosyaları siler: son 30 yedek ve her ayın son yedeği kalır
+- Klasör seçimi cihaza özeldir (`esnaf-gramaj-device`), yedeğe girmez ve geri yüklemeden etkilenmez
+- Uygulamanın kendi klasörü seçilemez; yedek, arşiv ve CSV dosyaları `.gitignore` içindedir
