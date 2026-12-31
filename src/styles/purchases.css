@@ -1,0 +1,21 @@
+.purchase-line {
+  margin-bottom: 12px; padding: 12px; border-radius: 10px;
+  background: #f8fbf9; border: 1px solid #d5e4d8;
+}
+.purchase-line-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.purchase-line-head > strong { min-width: 0; overflow-wrap: anywhere; font-size: 17px; }
+.purchase-line .field-row > .field { flex: 1 1 130px; min-width: 0; margin-bottom: 10px; }
+.purchase-check { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 600; }
+.purchase-check input { width: 22px; height: 22px; flex-shrink: 0; }
+.purchase-warn {
+  margin: 6px 0 0; padding: 8px 10px; border-radius: 8px;
+  background: #fff4d6; color: #8c5300; border: 1px solid #f0d28a; font-size: 14px; font-weight: 600;
+}
+.purchase-picker { margin-bottom: 14px; }
+.purchase-picker .btn { max-width: 100%; overflow-wrap: anywhere; }
+.supplier-name-btn { min-height: 44px; min-width: 44px; overflow-wrap: anywhere; }
+.purchase-items { flex-basis: 100%; margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+
+@media (max-width: 900px) {
+  .purchases-main > .purchase-form-panel { order: -1; }
+}

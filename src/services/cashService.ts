@@ -101,9 +101,14 @@ async function getActiveDaysBetween(after: string, before: string): Promise<stri
   return [...new Set(keys.flat().map(String))].sort();
 }
 
-async function assertDayOpen(businessDay: string): Promise<void> {
+/** Closing a day also locks every day before it. */
+export async function isDayClosed(businessDay: string): Promise<boolean> {
   const last = await getLastClosing();
-  if (last && businessDay <= last.businessDay) {
+  return last !== undefined && businessDay <= last.businessDay;
+}
+
+async function assertDayOpen(businessDay: string): Promise<void> {
+  if (await isDayClosed(businessDay)) {
     throw new Error(`${formatDayTr(businessDay)} günü kapatılmış. Değiştirmek için önce günü yeniden açın.`);
   }
 }
@@ -138,6 +143,13 @@ export async function cancelCashMovement(id: string): Promise<void> {
     const movement = await db.cashMovements.get(id);
     if (!movement) throw new Error('Kasa kaydı bulunamadı.');
     if (movement.cancelledAt) throw new Error('Bu kayıt zaten iptal edilmiş.');
+    if (movement.supplierPaymentId) {
+      throw new Error(
+        movement.type === 'expense'
+          ? 'Bu gider toptancı ödemesinden geldi, toptancı sayfasından iptal edin.'
+          : 'Bu kayıt iptal edilen bir toptancı ödemesinden geldi, kasadan iptal edilemez.',
+      );
+    }
     await assertDayOpen(movement.businessDay);
     await db.cashMovements.update(id, { cancelledAt: Date.now() });
   });

@@ -132,6 +132,9 @@ export function CashMovements(props: {
               <div className="list-sub">
                 <span>{formatDateTimeTr(m.createdAt)}</span>
                 {m.note && <span>{m.note}</span>}
+                {m.supplierPaymentId && m.type === 'expense' && !m.cancelledAt && !cash.locked && (
+                  <span>İptal için: Ürünler → Mal Alışı ve Toptancı</span>
+                )}
               </div>
             </div>
             <div className="sale-row-right">
@@ -139,7 +142,7 @@ export function CashMovements(props: {
                 {m.type === 'deposit' ? '+' : '−'}
                 {formatKurus(m.amountKurus)}
               </div>
-              {!m.cancelledAt && !cash.locked && (
+              {!m.cancelledAt && !cash.locked && !m.supplierPaymentId && (
                 <button type="button" className="btn small danger" onClick={() => handleCancel(m)}>
                   İptal Et
                 </button>
