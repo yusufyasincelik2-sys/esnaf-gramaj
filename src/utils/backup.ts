@@ -71,8 +71,15 @@ async function settingsForBackup(): Promise<Settings[]> {
   });
 }
 
-/** Build a chunked JSON Blob without allocating one monolithic JSON string in memory. */
-export async function createChunkedBackupBlob(exportedAt = Date.now()): Promise<Blob> {
+/**
+ * Build a chunked JSON Blob without allocating one monolithic JSON string in memory.
+ * One transaction, so a sale completed meanwhile is either wholly in the file or not at all.
+ */
+export function createChunkedBackupBlob(exportedAt = Date.now()): Promise<Blob> {
+  return db.transaction('r', db.tables, () => buildBackupBlob(exportedAt));
+}
+
+async function buildBackupBlob(exportedAt: number): Promise<Blob> {
   const [categories, products, cart, settings, counters, customers, creditPayments, cashMovements, dayClosings, suppliers, purchases, supplierPayments] = await Promise.all([
     db.categories.toArray(),
     db.products.toArray(),
@@ -140,12 +147,23 @@ export async function createBackupPayload(): Promise<BackupPayload> {
   };
 }
 
+/** Only a file that can be restored counts as a backup. */
+async function markBackedUp(blob: Blob, exportedAt: number): Promise<void> {
+  try {
+    parseAndMigrateBackupStrict(await blob.text());
+  } catch (err) {
+    const reason = err instanceof Error ? ` (${err.message})` : '';
+    throw new Error(`Yedek dosyası oluştu ama denetimden geçmedi${reason}. Bu dosyaya güvenmeyin.`);
+  }
+  await db.settings.update('main', { lastBackupAt: exportedAt });
+}
+
 export async function exportAndDownloadBackup(): Promise<string> {
   const exportedAt = Date.now();
   const filename = buildBackupFilename(exportedAt, 'esnaf-yedek');
   const blob = await createChunkedBackupBlob(exportedAt);
   downloadBlob(blob, filename);
-  await db.settings.update('main', { lastBackupAt: exportedAt });
+  await markBackedUp(blob, exportedAt);
   return filename;
 }
 
@@ -166,14 +184,14 @@ export async function shareBackupViaWebShare(): Promise<'shared' | 'cancelled' |
       text: `Esnaf Gramaj yedek dosyası (${filename})`,
       files: [file],
     });
-    await db.settings.update('main', { lastBackupAt: exportedAt });
-    return 'shared';
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
       return 'cancelled';
     }
     return 'unsupported';
   }
+  await markBackedUp(blob, exportedAt);
+  return 'shared';
 }
 
 async function bulkPutChunked<T>(table: Table<T, string>, rows: T[]): Promise<void> {

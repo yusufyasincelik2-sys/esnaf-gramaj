@@ -114,11 +114,17 @@ export async function backupToFolder({ mayAsk }: { mayAsk: boolean }): Promise<F
   const filename = buildFolderFilename(exportedAt, deviceId);
   const blob = await createChunkedBackupBlob(exportedAt);
   const file = await folder.getFileHandle(filename, { create: true });
-  const writer = await file.createWritable();
-  await writer.write(blob);
-  await writer.close();
-  // Only a file that can be read back and restored counts as a backup
-  parseAndMigrateBackupStrict(await (await file.getFile()).text());
+  try {
+    const writer = await file.createWritable();
+    await writer.write(blob);
+    await writer.close();
+    // Only a file that can be read back and restored counts as a backup
+    parseAndMigrateBackupStrict(await (await file.getFile()).text());
+  } catch (err) {
+    // A broken file left here could later push out a good one
+    await folder.removeEntry(filename).catch(() => undefined);
+    throw err;
+  }
   await db.settings.update('main', { lastBackupAt: exportedAt });
   await pruneOldBackups(folder, deviceId).catch(() => undefined);
   return { status: 'saved', filename };

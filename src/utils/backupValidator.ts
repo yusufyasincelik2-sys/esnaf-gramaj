@@ -19,17 +19,19 @@ import {
   type Supplier,
   type SupplierPayment,
 } from '../db';
+import { getBusinessDay } from './date';
 
 export const CURRENT_SCHEMA_VERSION = 8;
 export const WARN_BACKUP_BYTES = 25 * 1024 * 1024; // 25 MB warning threshold
-export const MAX_BACKUP_BYTES = 64 * 1024 * 1024; // 64 MB hard ceiling
+// Several busy years must fit, otherwise the shop's own backup could not be restored
+export const MAX_BACKUP_BYTES = 256 * 1024 * 1024;
 export const MAX_NESTING_DEPTH = 16;
 
 const MAX_CATEGORIES = 500;
 const MAX_PRODUCTS = 20_000;
 const MAX_CARTS = 500;
-const MAX_SALES = 60_000;
-const MAX_STOCK_MOVEMENTS = 200_000;
+const MAX_SALES = 400_000;
+const MAX_STOCK_MOVEMENTS = 2_000_000;
 const MAX_COUNTERS = 10_000;
 const MAX_CUSTOMERS = 20_000;
 const MAX_CREDIT_PAYMENTS = 200_000;
@@ -477,7 +479,7 @@ export const ARCHIVE_APP_ID = 'esnaf-gramaj-archive';
 
 function parseSafeJson(rawText: string): unknown {
   if (rawText.length > MAX_BACKUP_BYTES) {
-    throw new Error('Yedek dosyası çok büyük (64 MB sınırı aşıldı).');
+    throw new Error('Yedek dosyası çok büyük (256 MB sınırı aşıldı).');
   }
 
   let parsed: unknown;
@@ -603,6 +605,13 @@ export function parseAndMigrateBackupStrict(rawText: string): BackupPayload {
 
   const rawSettings = Array.isArray(rawData.settings) ? rawData.settings : [];
   const normalizedSettings = rawSettings.length > 0 ? [normalizeSettings(rawSettings[0])] : [];
+
+  // Backups older than version 5 do not say on which business day a credit sale was collected
+  for (const s of sales) {
+    if (!s.creditSettledAt || s.creditSettledBusinessDay) continue;
+    s.creditSettledBusinessDay = getBusinessDay(s.creditSettledAt, normalizedSettings[0]?.dayStartHour ?? 0);
+    s.creditSettledMethod ??= 'cash';
+  }
 
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION,
