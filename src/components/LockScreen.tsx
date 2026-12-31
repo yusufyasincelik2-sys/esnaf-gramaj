@@ -18,7 +18,8 @@ export function LockScreen(props: {
   const [nowTs, setNowTs] = useState(() => Date.now());
 
   const lockedUntil = settings.pinLockedUntil ?? 0;
-  const remainingSec = Math.max(0, Math.ceil((lockedUntil - nowTs) / 1000));
+  // Capped, so a wrong device clock can never lock the owner out for longer
+  const remainingSec = Math.min(LOCKOUT_MS / 1000, Math.max(0, Math.ceil((lockedUntil - nowTs) / 1000)));
   const isTemporarilyLocked = remainingSec > 0;
 
   useEffect(() => {
@@ -106,13 +107,15 @@ export function LockScreen(props: {
   useEffect(() => {
     if (mode !== 'pin') return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key >= '0' && e.key <= '9') {
+      if (/^[0-9]$/.test(e.key)) {
         pressDigit(e.key);
       } else if (e.key === 'Backspace') {
         setPin(prev => prev.slice(0, -1));
       } else if (e.key === 'Escape') {
         setPin('');
       } else if (e.key === 'Enter' && pin.length >= 4) {
+        // Otherwise Enter would also press the focused key of the pad
+        e.preventDefault();
         void submitPin(pin);
       }
     };

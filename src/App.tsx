@@ -48,10 +48,10 @@ export default function App() {
   const [nowTs, setNowTs] = useState(() => Date.now());
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const [confirmState, setConfirmState] = useState<(ConfirmOptions & { onConfirm: () => void }) | null>(null);
-  const [unlocked, setUnlocked] = useState(false);
+  // null until the settings are read; turning the PIN on later must not lock the screen that shows the recovery code
+  const [locked, setLocked] = useState<boolean | null>(null);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bannerPausedRef = useRef(false);
-  const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const {
     needRefresh: [needRefresh],
@@ -235,30 +235,53 @@ export default function App() {
 
   const activeCartEmpty = (activeCart?.items.length ?? 0) === 0;
   const pinEnabled = Boolean(settings?.pinEnabled && settings?.pinHash && settings?.pinSalt);
-  const isLocked = pinEnabled && !unlocked;
+  if (settings && locked === null) setLocked(pinEnabled);
+  const isLocked = pinEnabled && locked !== false;
+
+  const lockNow = useCallback(() => {
+    setConfirmState(null);
+    setBanner(null);
+    setLocked(true);
+  }, []);
 
   // Auto-lock after configured idle minutes
   useEffect(() => {
     const minutes = settings?.autoLockMinutes ?? 0;
     if (!pinEnabled || isLocked || minutes <= 0) return;
     const ms = minutes * 60_000;
-    const resetTimer = () => {
-      if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
-      idleTimerRef.current = setTimeout(() => setUnlocked(false), ms);
+    let lastActivity = Date.now();
+    // Timers stop while a phone sleeps, so the elapsed time decides, not the timer itself
+    const lockIfIdle = () => {
+      const idle = Date.now() - lastActivity >= ms;
+      if (idle) lockNow();
+      return idle;
     };
-    resetTimer();
-    const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'touchstart'];
-    for (const ev of events) window.addEventListener(ev, resetTimer, { passive: true });
+    const onActivity = (e: Event) => {
+      if (lockIfIdle()) {
+        e.preventDefault();
+        e.stopPropagation();
+      } else {
+        lastActivity = Date.now();
+      }
+    };
+    const timer = setInterval(lockIfIdle, 5_000);
+    const events = ['pointerdown', 'keydown'] as const;
+    for (const ev of events) window.addEventListener(ev, onActivity, { capture: true });
+    document.addEventListener('visibilitychange', lockIfIdle);
     return () => {
-      if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
-      for (const ev of events) window.removeEventListener(ev, resetTimer);
+      clearInterval(timer);
+      for (const ev of events) window.removeEventListener(ev, onActivity, { capture: true });
+      document.removeEventListener('visibilitychange', lockIfIdle);
     };
-  }, [pinEnabled, isLocked, settings?.autoLockMinutes]);
+  }, [pinEnabled, isLocked, settings?.autoLockMinutes, lockNow]);
 
-  if (isLocked && settings) {
+  // Nothing may be visible before it is known whether a PIN is set
+  if (!settings) return <div className="app" />;
+
+  if (isLocked) {
     return (
       <div className={settings.highContrast ? 'app high-contrast' : 'app'}>
-        <LockScreen settings={settings} onUnlock={() => setUnlocked(true)} />
+        <LockScreen settings={settings} onUnlock={() => setLocked(false)} />
       </div>
     );
   }
@@ -273,6 +296,11 @@ export default function App() {
             <div className="brand-sub">Esnaf için hızlı satış hesaplama</div>
           </div>
         </div>
+        {pinEnabled && (
+          <button type="button" className="btn small mobile-only-inline" onClick={lockNow}>
+            🔒 Kilitle
+          </button>
+        )}
         <nav className="tabs desktop-tabs" aria-label="Bölümler">
           <button
             type="button"
@@ -321,7 +349,7 @@ export default function App() {
               type="button"
               className="tab"
               aria-label="Ekranı kilitle"
-              onClick={() => setUnlocked(false)}
+              onClick={lockNow}
             >
               🔒 Kilitle
             </button>
@@ -442,7 +470,7 @@ export default function App() {
                 stats={{ categories: categoriesCount, products: productsCount, sales: salesCount }}
                 needRefresh={needRefresh}
                 onUpdateSw={() => void updateServiceWorker(true)}
-                onLockNow={() => setUnlocked(false)}
+                onLockNow={lockNow}
                 onOk={showOk}
                 onErr={showErr}
                 askConfirm={askConfirm}

@@ -117,7 +117,8 @@ export function PinSettingsCard(props: {
       </div>
       <p className="muted small" style={{ marginTop: 0 }}>
         Uygulama açıldığında veya işlem yapılmadığında ekranı 4–6 haneli PIN ile kilitler. PIN düz metin olarak
-        saklanmaz; cihazınızda <strong>PBKDF2</strong> ile özetlenir.
+        saklanmaz ve yedek dosyalarına yazılmaz. PIN ekranı kilitler, kayıtları şifrelemez; cihazınızın kendi ekran
+        kilidini de açık tutun.
       </p>
 
       {recoveryShown && (
@@ -208,7 +209,7 @@ export function PinSettingsCard(props: {
             {pinEnabled ? 'PIN’i Güncelle' : 'PIN Kilidini Aç'}
           </button>
           {pinEnabled && onLockNow && (
-            <button type="button" className="btn" onClick={onLockNow}>
+            <button type="button" className="btn" disabled={recoveryShown !== null} onClick={onLockNow}>
               Şimdi Kilitle
             </button>
           )}
