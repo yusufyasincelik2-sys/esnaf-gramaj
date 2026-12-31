@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ConfirmOptions } from '../components/ConfirmModal';
+import { PinSettingsCard } from '../components/PinSettingsCard';
 import { db, DEFAULT_QUICK_WEIGHTS, DEFAULT_TARE_PRESETS, type Settings } from '../db';
 import type { CashRoundingMode } from '../domain/money';
 import { exportSalesArchive, pruneArchivedSales, restoreSalesArchive } from '../utils/archive';
@@ -18,14 +19,27 @@ export function SettingsPage(props: {
   stats: { categories: number; products: number; sales: number };
   needRefresh?: boolean;
   onUpdateSw?: () => void;
+  onLockNow?: () => void;
   onOk: (t: string) => void;
   onErr: (t: string) => void;
   askConfirm: (opts: ConfirmOptions, onConfirm: () => void) => void;
 }) {
-  const { settings } = props;
+  const { settings, onLockNow, onOk, onErr } = props;
   // lastBackupAt is not a form field; taking a backup must not remount the form and drop unsaved input.
-  const formKey = settings ? JSON.stringify({ ...settings, lastBackupAt: undefined }) : 'loading';
-  return <SettingsForm key={formKey} {...props} />;
+  const formKey = settings
+    ? JSON.stringify({
+        ...settings,
+        lastBackupAt: undefined,
+        failedPinAttempts: undefined,
+        pinLockedUntil: undefined,
+      })
+    : 'loading';
+  return (
+    <>
+      <SettingsForm key={formKey} {...props} />
+      <PinSettingsCard settings={settings} onLockNow={onLockNow} onOk={onOk} onErr={onErr} />
+    </>
+  );
 }
 
 function SettingsForm(props: {
