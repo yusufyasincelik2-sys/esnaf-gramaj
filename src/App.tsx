@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 import { useAutoUpdate } from './hooks/useAutoUpdate';
 import { ConfirmModal, type ConfirmOptions } from './components/ConfirmModal';
+import { LockScreen } from './components/LockScreen';
 import { db, type DraftCart } from './db';
 import { SalePage } from './pages/SalePage';
 import { isOpenUnassignedCredit, isSaleCreditSale } from './services/saleService';
@@ -46,8 +47,10 @@ export default function App() {
   const [nowTs, setNowTs] = useState(() => Date.now());
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const [confirmState, setConfirmState] = useState<(ConfirmOptions & { onConfirm: () => void }) | null>(null);
+  const [unlocked, setUnlocked] = useState(false);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bannerPausedRef = useRef(false);
+  const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const {
     needRefresh: [needRefresh],
@@ -227,6 +230,34 @@ export default function App() {
   };
 
   const activeCartEmpty = (activeCart?.items.length ?? 0) === 0;
+  const pinEnabled = Boolean(settings?.pinEnabled && settings?.pinHash && settings?.pinSalt);
+  const isLocked = pinEnabled && !unlocked;
+
+  // Auto-lock after configured idle minutes
+  useEffect(() => {
+    const minutes = settings?.autoLockMinutes ?? 0;
+    if (!pinEnabled || isLocked || minutes <= 0) return;
+    const ms = minutes * 60_000;
+    const resetTimer = () => {
+      if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = setTimeout(() => setUnlocked(false), ms);
+    };
+    resetTimer();
+    const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'touchstart'];
+    for (const ev of events) window.addEventListener(ev, resetTimer, { passive: true });
+    return () => {
+      if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
+      for (const ev of events) window.removeEventListener(ev, resetTimer);
+    };
+  }, [pinEnabled, isLocked, settings?.autoLockMinutes]);
+
+  if (isLocked && settings) {
+    return (
+      <div className={settings.highContrast ? 'app high-contrast' : 'app'}>
+        <LockScreen settings={settings} onUnlock={() => setUnlocked(true)} />
+      </div>
+    );
+  }
 
   return (
     <div className={settings?.highContrast ? 'app high-contrast' : 'app'}>
@@ -281,6 +312,16 @@ export default function App() {
           >
             Ayarlar{needRefresh ? ' •' : ''}
           </button>
+          {pinEnabled && (
+            <button
+              type="button"
+              className="tab"
+              aria-label="Ekranı kilitle"
+              onClick={() => setUnlocked(false)}
+            >
+              🔒 Kilitle
+            </button>
+          )}
         </nav>
       </header>
 
@@ -397,6 +438,7 @@ export default function App() {
                 stats={{ categories: categoriesCount, products: productsCount, sales: salesCount }}
                 needRefresh={needRefresh}
                 onUpdateSw={() => void updateServiceWorker(true)}
+                onLockNow={() => setUnlocked(false)}
                 onOk={showOk}
                 onErr={showErr}
                 askConfirm={askConfirm}

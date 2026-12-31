@@ -188,6 +188,14 @@ export interface Settings {
   quickAddSingleTap?: boolean;
   estimatedVatPercent?: number; // optional informational VAT rate (0 = off)
   creditEnabled?: boolean;
+  pinEnabled?: boolean;
+  pinHash?: string;
+  pinSalt?: string;
+  recoveryHash?: string;
+  recoverySalt?: string;
+  autoLockMinutes?: number; // 0 = disabled
+  failedPinAttempts?: number;
+  pinLockedUntil?: number;
   creditRiskAccepted?: boolean;
   lastBackupAt?: number;
 }

@@ -724,6 +724,51 @@ input[type="checkbox"]:focus-visible, .color-input:focus-visible {
   background: #f8fbf9; border: 1px solid #d5e4d8;
 }
 
+/* PIN Lock Screen */
+.lock-overlay {
+  position: fixed; inset: 0; z-index: 100;
+  display: grid; place-items: center; padding: 20px;
+  background: linear-gradient(160deg, #e8f3ec 0%, #f6f7f4 60%, #e4eee7 100%);
+}
+.lock-card {
+  width: 100%; max-width: 360px; background: #fff;
+  border: 2px solid var(--border-strong); border-radius: 18px;
+  padding: 24px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.14);
+}
+.lock-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+.lock-title { margin: 0; font-size: 20px; font-weight: 800; color: #163b27; }
+.pin-dots {
+  display: flex; justify-content: center; gap: 12px; margin: 12px 0 20px;
+}
+.pin-dot {
+  width: 16px; height: 16px; border-radius: 50%;
+  border: 2px solid var(--border-strong); background: transparent;
+  transition: background .12s ease, transform .12s ease;
+}
+.pin-dot.filled {
+  background: var(--green); border-color: var(--green); transform: scale(1.1);
+}
+.pin-pad {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;
+}
+.pin-key {
+  min-height: 58px; border-radius: 12px; border: 1px solid var(--border-strong);
+  background: #fff; font-size: 22px; font-weight: 800; color: #163b27;
+}
+.pin-key:active:not(:disabled) { background: #e1f0e6; transform: translateY(1px); }
+.pin-key.fn { background: #eaf1ec; color: #2b3e33; }
+.pin-key:disabled { opacity: .5; cursor: not-allowed; }
+.recovery-code-box {
+  margin-bottom: 16px; padding: 14px; border-radius: 12px;
+  background: #fff8e6; border: 2px solid #e6b85c; color: #5c3400;
+}
+.recovery-code-value {
+  font-family: "Consolas", "Courier New", monospace;
+  font-size: 20px; font-weight: 800; letter-spacing: 1px;
+  background: #fff; padding: 10px 12px; border-radius: 8px;
+  border: 1px dashed #c89a3d; text-align: center; user-select: all;
+}
+
 /* Customer credit ledger */
 .customer-picker .customer-options { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .customer-selected {
