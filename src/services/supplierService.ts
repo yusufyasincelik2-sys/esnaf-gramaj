@@ -130,7 +130,7 @@ async function writePaymentInTx(payment: SupplierPayment, supplierName: string):
   await db.supplierPayments.add(payment);
   if (payment.method !== 'cash') return;
   if (await isDayClosed(payment.businessDay)) {
-    throw new Error('Bugünün kasası kapatılmış, nakit ödeme yazılamaz. Kasa sayfasından günü yeniden açın.');
+    throw new Error('Bugünün kasası kapatılmış, nakit ödeme yazılamaz. Rapor > Kasa ve Gün Sonu bölümünden günü yeniden açın.');
   }
   await db.cashMovements.add({
     id: uid('cash-'),
@@ -166,7 +166,7 @@ async function cancelPaymentInTx(
   const today = getBusinessDay(now, dayStartHour);
   if (await isDayClosed(today)) {
     throw new Error(
-      'Nakit ödemenin günü kapatılmış, bugünün kasası da kapalı. İptal için önce Kasa sayfasından bugünü yeniden açın.',
+      'Nakit ödemenin günü kapatılmış, bugünün kasası da kapalı. İptal için önce Rapor > Kasa ve Gün Sonu bölümünden bugünü yeniden açın.',
     );
   }
   // Linked to the payment, so it cannot be cancelled alone and leave drawer and ledger apart
@@ -331,6 +331,22 @@ export async function cancelSupplierPayment(paymentId: string, dayStartHour = 0)
   });
 }
 
+/** The first purchase after the given one that set the product's cost and still counts. */
+async function findNextCostPurchase(
+  productId: string,
+  after: Purchase,
+): Promise<{ purchase: Purchase; item: PurchaseItem } | null> {
+  const later = await db.purchases
+    .filter(p => !p.cancelledAt && p.id !== after.id && p.createdAt > after.createdAt)
+    .toArray();
+  later.sort((a, b) => a.createdAt - b.createdAt);
+  for (const purchase of later) {
+    const item = purchase.items.find(it => it.productId === productId && it.newCostPrice10k !== undefined);
+    if (item) return { purchase, item };
+  }
+  return null;
+}
+
 export async function cancelPurchase(purchaseId: string, dayStartHour = 0): Promise<CancelPurchaseResult> {
   return db.transaction(
     'rw',
@@ -382,11 +398,17 @@ export async function cancelPurchase(purchaseId: string, dayStartHour = 0): Prom
         // The recalculation fails when the price unit changed since, and then the old cost no longer fits
         if (
           item.newCostPrice10k !== undefined &&
-          product.costPrice10k === item.newCostPrice10k &&
           unit === item.unit &&
           calcUnitCost10k(product.priceUnit, item.quantity, item.lineTotalKurus) === item.newCostPrice10k
         ) {
-          changes.costPrice10k = item.previousCostPrice10k;
+          const next = await findNextCostPurchase(product.id, purchase);
+          if (!next) {
+            if (product.costPrice10k === item.newCostPrice10k) changes.costPrice10k = item.previousCostPrice10k;
+          } else if (next.item.previousCostPrice10k === item.newCostPrice10k) {
+            // The later purchase decides the cost; cancelling it must not bring back this cancelled one
+            next.item.previousCostPrice10k = item.previousCostPrice10k;
+            await db.purchases.put(next.purchase);
+          }
         }
 
         if (Object.keys(changes).length > 0) await db.products.update(product.id, { ...changes, updatedAt: now });

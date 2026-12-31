@@ -61,6 +61,8 @@ async function moveToYesterday(paymentId: string): Promise<void> {
 
 let supplierId = '';
 
+window.scrollTo = () => {}; // not in jsdom
+
 beforeEach(async () => {
   await Promise.all(db.tables.map(t => t.clear()));
   await ensureDefaults();
@@ -266,6 +268,31 @@ describe('cancelPurchase', () => {
     await db.products.update('a', { costPrice10k: 90_000 });
     await cancelPurchase(p.id);
     expect((await db.products.get('a'))!.costPrice10k).toBe(90_000);
+  });
+
+  it('never brings back the cost of a cancelled purchase', async () => {
+    await addProduct('a', { costPrice10k: 100_000 });
+    const buy = async (total: number, createdAt: number) => {
+      const p = await addPurchase({ supplierId, items: [line('a', 10_000, total)], paidKurus: 0, method: 'cash' });
+      await db.purchases.update(p.id, { createdAt });
+      return p.id;
+    };
+    const cost = async () => (await db.products.get('a'))?.costPrice10k;
+
+    // Same delivery entered twice: cancelling the first keeps the second one's cost
+    const a = await buy(2_000, 1_000);
+    const b = await buy(2_000, 2_000);
+    await cancelPurchase(a);
+    expect(await cost()).toBe(200_000);
+    await cancelPurchase(b);
+    expect(await cost()).toBe(100_000);
+
+    // Mistyped first, then right, both cancelled
+    const wrong = await buy(20_000, 3_000);
+    const right = await buy(2_000, 4_000);
+    await cancelPurchase(wrong);
+    await cancelPurchase(right);
+    expect(await cost()).toBe(100_000);
   });
 
   it('does not cancel an already cancelled payment again', async () => {
