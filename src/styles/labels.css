@@ -1,0 +1,50 @@
+.label-picker { margin-top: 14px; max-height: 60vh; overflow-y: auto; }
+.label-pick {
+  display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 4px;
+  border-bottom: 1px solid #e7ece7; cursor: pointer;
+}
+.label-pick input { width: 24px; height: 24px; accent-color: var(--green); flex-shrink: 0; }
+.label-pick-name { flex: 1; min-width: 0; font-weight: 700; overflow-wrap: anywhere; }
+.label-business-check { min-height: 44px; align-items: center; }
+
+.label-preview { display: grid; gap: 10px; }
+.label-preview.labels-large { grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); }
+.label-preview.labels-small { grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); }
+
+.price-label {
+  display: flex; flex-direction: column; min-width: 0; padding: 10px 12px;
+  border: 1px dashed #777; background: #fff; color: #000; text-align: center;
+}
+.price-label-business { font-size: 12px; overflow-wrap: anywhere; }
+.price-label-name { font-weight: 800; line-height: 1.2; overflow-wrap: anywhere; }
+.price-label-price { margin: auto 0; padding: 6px 0; line-height: 1.1; }
+.price-label-price strong { font-weight: 900; }
+.price-label-price span { white-space: nowrap; font-weight: 700; }
+.price-label-foot { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+
+.labels-large .price-label-name { font-size: 20px; }
+.labels-large .price-label-price strong { font-size: 40px; }
+.labels-small .price-label-name { font-size: 15px; }
+.labels-small .price-label-price strong { font-size: 26px; }
+
+.label-sheet { display: none; }
+
+@media print {
+  /* A named page, so receipts keep their own paper size */
+  @page labels { size: A4 portrait; margin: 8mm; }
+
+  body.printing-labels > .modal-backdrop { display: none !important; }
+  body.printing-labels > .label-sheet { display: block; page: labels; }
+
+  .label-sheet-row { display: flex; break-inside: avoid; page-break-inside: avoid; }
+  .label-sheet .price-label { flex: none; break-inside: avoid; border: 1px dashed #777; }
+  .label-sheet.labels-large .price-label { width: 50%; min-height: 55mm; padding: 4mm; }
+  .label-sheet.labels-small .price-label { width: 33.333%; min-height: 34mm; padding: 2.5mm; }
+  .labels-large .price-label-name { font-size: 18pt; }
+  .labels-large .price-label-price strong { font-size: 40pt; }
+  .labels-large .price-label-price span { font-size: 16pt; }
+  .labels-small .price-label-name { font-size: 12pt; }
+  .labels-small .price-label-price strong { font-size: 24pt; }
+  .labels-small .price-label-price span { font-size: 10pt; }
+  .label-sheet .price-label-business, .label-sheet .price-label-foot { font-size: 9pt; }
+}

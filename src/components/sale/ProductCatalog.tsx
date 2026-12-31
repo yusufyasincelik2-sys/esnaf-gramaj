@@ -19,6 +19,7 @@ export function ProductCatalog(props: {
   customName: string;
   customTlInput: string;
   onSearchChange: (v: string) => void;
+  onSearchEnter: (v: string) => void;
   onCatChange: (v: string) => void;
   onSelectProduct: (p: Product) => void;
   onToggleCustom: () => void;
@@ -43,6 +44,7 @@ export function ProductCatalog(props: {
     customName,
     customTlInput,
     onSearchChange,
+    onSearchEnter,
     onCatChange,
     onSelectProduct,
     onToggleCustom,
@@ -106,9 +108,14 @@ export function ProductCatalog(props: {
             <input
               className="input"
               aria-label="Ürün ara"
-              placeholder="Ürün ara (örn. kaşar, elma)..."
+              placeholder="Ürün ara veya barkod okutun..."
               value={search}
               onChange={e => onSearchChange(e.target.value)}
+              onKeyDown={e => {
+                if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                e.preventDefault();
+                onSearchEnter(e.currentTarget.value);
+              }}
             />
           </div>
 

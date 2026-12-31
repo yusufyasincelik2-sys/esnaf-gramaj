@@ -5,6 +5,8 @@ export interface SaveProductInput {
   editingId: string | null;
   name: string;
   categoryId: string;
+  /** Empty text removes the barcode, undefined leaves it as it is. */
+  barcode?: string;
   unitPrice10k: number;
   costPrice10k?: number;
   priceUnit: PriceUnit;
@@ -16,9 +18,24 @@ export interface SaveProductInput {
   defaultTareTenths?: number;
 }
 
+const BARCODE_PATTERN = /^[0-9A-Za-z-]{4,32}$/;
+
+export async function findProductByBarcode(code: string): Promise<Product | undefined> {
+  return db.products.filter(p => p.barcode === code).first();
+}
+
+/** Search match on the barcode; very short texts would match nearly every barcode. */
+export function matchesBarcode(product: Product, normalizedQuery: string): boolean {
+  return normalizedQuery.length >= 3 && normalizeTr(product.barcode ?? '').includes(normalizedQuery);
+}
+
 export async function saveProduct(input: SaveProductInput): Promise<{ priceChanged: boolean }> {
   const now = Date.now();
   let priceChanged = false;
+  const barcode = input.barcode?.trim();
+  if (barcode && !BARCODE_PATTERN.test(barcode)) {
+    throw new Error('Barkod 4-32 karakter olmalı; yalnızca rakam, İngilizce harf ve tire kullanılabilir.');
+  }
 
   await db.transaction('rw', [db.products, db.stockMovements], async () => {
     const existingList = await db.products.toArray();
@@ -26,6 +43,13 @@ export async function saveProduct(input: SaveProductInput): Promise<{ priceChang
       p => p.id !== input.editingId && p.categoryId === input.categoryId && normalizeTr(p.name) === normalizeTr(input.name),
     );
     if (dup) throw new Error(`"${input.name}" bu kategoride zaten var.`);
+
+    const sameBarcode = barcode
+      ? existingList.find(p => p.id !== input.editingId && p.barcode === barcode)
+      : undefined;
+    if (sameBarcode) {
+      throw new Error(`Bu barkod "${sameBarcode.name}"${sameBarcode.isActive ? '' : ' (pasif)'} ürününde kayıtlı.`);
+    }
 
     if (input.editingId) {
       const existing = await db.products.get(input.editingId);
@@ -54,8 +78,11 @@ export async function saveProduct(input: SaveProductInput): Promise<{ priceChang
         });
       }
 
+      const { barcode: savedBarcode, ...rest } = existing;
+      const nextBarcode = barcode === undefined ? savedBarcode : barcode;
       await db.products.put({
-        ...existing,
+        ...rest,
+        ...(nextBarcode ? { barcode: nextBarcode } : {}),
         name: input.name,
         categoryId: input.categoryId,
         unitPrice10k: input.unitPrice10k,
@@ -75,6 +102,7 @@ export async function saveProduct(input: SaveProductInput): Promise<{ priceChang
         id: uid('p-'),
         categoryId: input.categoryId,
         name: input.name,
+        ...(barcode ? { barcode } : {}),
         unitPrice10k: input.unitPrice10k,
         costPrice10k: input.costPrice10k,
         priceUnit: input.priceUnit,

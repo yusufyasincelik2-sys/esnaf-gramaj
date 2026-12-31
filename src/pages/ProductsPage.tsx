@@ -17,6 +17,7 @@ import {
 import {
   bulkUpdateProductPrices,
   deleteProduct,
+  matchesBarcode,
   moveProductOrder,
   saveProduct,
   toggleProductActive,
@@ -56,6 +57,7 @@ export function ProductsPage(props: {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [categoryId, setCategoryId] = useState('');
+  const [barcodeInput, setBarcodeInput] = useState('');
   const [priceInput, setPriceInput] = useState('');
   const [costPriceInput, setCostPriceInput] = useState('');
   const [priceUnit, setPriceUnit] = useState<PriceUnit>('kg');
@@ -97,6 +99,7 @@ export function ProductsPage(props: {
   const resetForm = () => {
     setEditingId(null);
     setName('');
+    setBarcodeInput('');
     setPriceInput('');
     setCostPriceInput('');
     setPriceUnit('kg');
@@ -115,6 +118,7 @@ export function ProductsPage(props: {
     setSubTab('list');
     setEditingId(p.id);
     setName(p.name);
+    setBarcodeInput(p.barcode ?? '');
     setCategoryId(p.categoryId);
     setPriceInput(toEditablePriceInput(p.unitPrice10k));
     setCostPriceInput(p.costPrice10k !== undefined ? toEditablePriceInput(p.costPrice10k) : '');
@@ -210,6 +214,7 @@ export function ProductsPage(props: {
         const { priceChanged } = await saveProduct({
           editingId,
           name: trimmed,
+          barcode: barcodeInput,
           categoryId: effectiveCategoryId,
           unitPrice10k: price10k,
           costPrice10k,
@@ -363,7 +368,13 @@ export function ProductsPage(props: {
   const visible = useMemo(() => {
     const q = normalizeTr(filter);
     return products
-      .filter(p => !q || normalizeTr(p.name).includes(q) || normalizeTr(categoryMap.get(p.categoryId)?.name ?? '').includes(q))
+      .filter(
+        p =>
+          !q ||
+          normalizeTr(p.name).includes(q) ||
+          normalizeTr(categoryMap.get(p.categoryId)?.name ?? '').includes(q) ||
+          matchesBarcode(p, q),
+      )
       .sort((a, b) => {
         if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
         if (a.isFavorite !== b.isFavorite) return a.isFavorite ? -1 : 1;
@@ -478,6 +489,23 @@ export function ProductsPage(props: {
                     </option>
                   ))}
                 </select>
+              </label>
+
+              <label className="field">
+                <span className="label">Barkod (opsiyonel)</span>
+                <input
+                  className="input"
+                  value={barcodeInput}
+                  onChange={e => setBarcodeInput(e.target.value)}
+                  onKeyDown={e => {
+                    // Scanners end with Enter; the rest of the form may not be filled in yet
+                    if (e.key === 'Enter') e.preventDefault();
+                  }}
+                  placeholder="Okutun veya yazın"
+                  autoComplete="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                />
               </label>
 
               <div className="field-row">
@@ -611,8 +639,8 @@ export function ProductsPage(props: {
             </div>
             <input
               className="input"
-              aria-label="Ürün veya kategori ara"
-              placeholder="Ürün veya kategori ara..."
+              aria-label="Ürün, kategori veya barkod ara"
+              placeholder="Ürün, kategori veya barkod ara..."
               value={filter}
               onChange={e => setFilter(e.target.value)}
             />
@@ -643,6 +671,7 @@ export function ProductsPage(props: {
                         {p.costPrice10k !== undefined && (
                           <span className="muted small">(Alış: {formatPrice10k(p.costPrice10k, p.priceUnit)})</span>
                         )}
+                        {p.barcode && <span className="muted small">· Barkod: {p.barcode}</span>}
                         {stockEnabled && p.trackStock && (
                           <span className="muted small">· Stok: {formatStockValue(p, p.stockQty)}</span>
                         )}

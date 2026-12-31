@@ -33,6 +33,7 @@ import {
   type PaymentMethod,
   type SplitSecondLegMethod,
 } from '../domain/money';
+import { useBarcodeScanner } from '../hooks/useBarcodeScanner';
 import { useSaleCalculator } from '../hooks/useSaleCalculator';
 import {
   addCartItem,
@@ -46,7 +47,13 @@ import {
   updateCartDiscount,
   updateCartItemQty,
 } from '../services/cartService';
-import { applySectorTemplate, SECTOR_TEMPLATES, type SectorTemplateKey } from '../services/productService';
+import {
+  applySectorTemplate,
+  findProductByBarcode,
+  matchesBarcode,
+  SECTOR_TEMPLATES,
+  type SectorTemplateKey,
+} from '../services/productService';
 import { completeSale, CreditLimitError, InsufficientStockError } from '../services/saleService';
 
 type QtyMode = 'g' | 'kg';
@@ -151,7 +158,13 @@ export function SalePage(props: {
     const q = normalizeTr(search);
     return activeProducts
       .filter(p => (activeCat === '__fav__' ? p.isFavorite : activeCat === '__all__' ? true : p.categoryId === activeCat))
-      .filter(p => !q || normalizeTr(p.name).includes(q) || normalizeTr(categoryMap.get(p.categoryId)?.name ?? '').includes(q))
+      .filter(
+        p =>
+          !q ||
+          normalizeTr(p.name).includes(q) ||
+          normalizeTr(categoryMap.get(p.categoryId)?.name ?? '').includes(q) ||
+          matchesBarcode(p, q),
+      )
       .sort((a, b) => {
         if (a.isFavorite !== b.isFavorite) return a.isFavorite ? -1 : 1;
         return sortByOrderThenName(a, b);
@@ -293,6 +306,35 @@ export function SalePage(props: {
     } catch (err) {
       onErr(err instanceof Error ? err.message : 'Sepete eklenemedi.');
     }
+  };
+
+  // Leaves the calculator as it is: another product may be on the scale while this one is scanned.
+  const handleBarcode = async (code: string) => {
+    try {
+      const prod = await findProductByBarcode(code);
+      if (!prod) { onErr(`Barkod bulunamadı: ${code.slice(0, 32)}`); return; }
+      if (!prod.isActive) { onErr(`${prod.name} pasif. Satmak için Ürünler ekranından aktifleştirin.`); return; }
+      if (prod.priceUnit !== 'piece') {
+        selectProduct(prod);
+        onOk(`${prod.name} seçildi. Miktarı girin.`);
+        return;
+      }
+      const undoInfo = await addCartItem(buildCartItemForProduct(prod, 0, 1));
+      onOk(`${prod.name} sepete eklendi.`, () => {
+        void undoAddCartItem(undoInfo);
+      });
+    } catch (err) {
+      onErr(err instanceof Error ? err.message : 'Barkod okunamadı.');
+    }
+  };
+  useBarcodeScanner(code => void handleBarcode(code));
+
+  const handleSearchEnter = (raw: string) => {
+    const code = raw.trim();
+    // A long run of digits is a scan even when no product has it; anything else stays a normal search
+    if (!/^\d{8,}$/.test(code) && !products.some(p => p.barcode === code)) return;
+    setSearch('');
+    void handleBarcode(code);
   };
 
   const handleQuickWeight = (grams: number) => {
@@ -615,6 +657,7 @@ export function SalePage(props: {
         customName={customName}
         customTlInput={customTlInput}
         onSearchChange={setSearch}
+        onSearchEnter={handleSearchEnter}
         onCatChange={setActiveCat}
         onSelectProduct={selectProduct}
         onToggleCustom={() => setCustomOpen(v => !v)}

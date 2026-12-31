@@ -1,0 +1,16 @@
+.shopping { max-width: 760px; }
+.shopping-row { align-items: center; }
+.shopping-check {
+  display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; min-height: 44px; cursor: pointer;
+}
+.shopping-check input { width: 24px; height: 24px; accent-color: var(--green); flex-shrink: 0; }
+.shopping-text { min-width: 0; overflow-wrap: anywhere; }
+.shopping-qty { width: 200px; flex-shrink: 0; }
+.shopping-add { display: flex; gap: 10px; align-items: flex-end; margin-top: 16px; }
+.shopping-add .field { flex: 1; min-width: 0; margin-bottom: 0; }
+
+@media (max-width: 700px) {
+  .shopping-row { align-items: stretch; gap: 8px; }
+  .shopping-row .btn { align-self: flex-start; }
+  .shopping-qty { width: 100%; }
+}
