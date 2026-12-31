@@ -1,11 +1,24 @@
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import type { ConfirmOptions } from '../components/ConfirmModal';
+import { CreditFacts } from '../components/credit/CreditFacts';
+import { CreditLimitField } from '../components/credit/CreditLimitField';
+import { parseLimitInput } from '../components/credit/creditLimitInput';
 import { CustomerDetail } from '../components/credit/CustomerDetail';
 import { UnassignedCredits } from '../components/credit/UnassignedCredits';
 import { db, type Customer, type Settings } from '../db';
 import { formatKurus, normalizeTr } from '../domain/money';
-import { createCustomer, getAllBalances } from '../services/creditService';
+import { useToday } from '../hooks/useToday';
+import {
+  createCustomer,
+  getAllCustomerCredits,
+  getUnpaidAge,
+  OVERDUE_DAYS,
+  type CustomerCredit,
+} from '../services/creditService';
+import '../styles/credit.css';
+
+type SortKey = 'debt' | 'oldest' | 'name';
 
 export function CreditPage(props: {
   settings?: Settings;
@@ -15,20 +28,35 @@ export function CreditPage(props: {
 }) {
   const { settings, onOk, onErr, askConfirm } = props;
   const customers = useLiveQuery(() => db.customers.toArray(), [], [] as Customer[]);
-  const balances = useLiveQuery(() => getAllBalances(), [], new Map<string, number>());
+  const credits = useLiveQuery(() => getAllCustomerCredits(), [], new Map<string, CustomerCredit>());
+  const today = useToday(settings?.dayStartHour ?? 0);
   const [openId, setOpenId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [sortKey, setSortKey] = useState<SortKey>('debt');
+  const [overdueOnly, setOverdueOnly] = useState(false);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [limit, setLimit] = useState('');
 
   const visible = useMemo(() => {
     const q = normalizeTr(search);
-    return customers
-      .filter(c => (q ? normalizeTr(`${c.name} ${c.phone ?? ''}`).includes(q) : c.isActive))
-      .sort((a, b) => (balances.get(b.id) ?? 0) - (balances.get(a.id) ?? 0) || a.name.localeCompare(b.name, 'tr'));
-  }, [customers, balances, search]);
+    const balanceOf = (c: Customer) => credits.get(c.id)?.balanceKurus ?? 0;
+    const byName = (a: Customer, b: Customer) => a.name.localeCompare(b.name, 'tr');
+    const byDebt = (a: Customer, b: Customer) => balanceOf(b) - balanceOf(a) || byName(a, b);
+    const oldestDay = (c: Customer) => credits.get(c.id)?.oldestUnpaidDay ?? '9999';
+    const byOldest = (a: Customer, b: Customer) => oldestDay(a).localeCompare(oldestDay(b)) || byDebt(a, b);
+    return (
+      customers
+        // A passive customer can owe again after a payment is cancelled, so an open balance is always listed
+        .filter(c => (q ? normalizeTr(`${c.name} ${c.phone ?? ''}`).includes(q) : c.isActive || balanceOf(c) !== 0))
+        .filter(c => !overdueOnly || (getUnpaidAge(credits.get(c.id), today) ?? 0) >= OVERDUE_DAYS)
+        .sort(sortKey === 'name' ? byName : sortKey === 'oldest' ? byOldest : byDebt)
+    );
+  }, [customers, credits, search, sortKey, overdueOnly, today]);
 
-  const debts = [...balances.values()].filter(b => b > 0);
+  const debts = [...credits.values()].map(c => c.balanceKurus).filter(b => b > 0);
+  const overdue = [...credits.values()].filter(c => (getUnpaidAge(c, today) ?? 0) >= OVERDUE_DAYS);
+  const overdueTotal = overdue.reduce((sum, c) => sum + c.balanceKurus, 0);
   const totalReceivable = debts.reduce((sum, b) => sum + b, 0);
 
   const openCustomer = customers.find(c => c.id === openId);
@@ -49,9 +77,10 @@ export function CreditPage(props: {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const customer = await createCustomer({ name, phone });
+      const customer = await createCustomer({ name, phone, creditLimitKurus: parseLimitInput(limit) });
       setName('');
       setPhone('');
+      setLimit('');
       onOk(`${customer.name} eklendi.`);
     } catch (err) {
       onErr(err instanceof Error ? err.message : 'Müşteri eklenemedi.');
@@ -80,12 +109,34 @@ export function CreditPage(props: {
               onChange={e => setSearch(e.target.value)}
             />
           </div>
-          {visible.length === 0 && (
-            <div className="empty">{search ? 'Müşteri bulunamadı.' : 'Henüz müşteri yok.'}</div>
+          <label className="credit-sort">
+            <span className="label">Sırala</span>
+            <select className="input" value={sortKey} onChange={e => setSortKey(e.target.value as SortKey)}>
+              <option value="debt">En çok borç</option>
+              <option value="oldest">En uzun bekleyen</option>
+              <option value="name">Ada göre</option>
+            </select>
+          </label>
+          {(overdue.length > 0 || overdueOnly) && (
+            <div className="chip-row">
+              <button
+                type="button"
+                className={overdueOnly ? 'chip active' : 'chip'}
+                aria-pressed={overdueOnly}
+                onClick={() => setOverdueOnly(v => !v)}
+              >
+                {OVERDUE_DAYS}+ gün geciken ({overdue.length}) · {formatKurus(overdueTotal)}
+              </button>
+            </div>
           )}
-          <div className="list">
+          {visible.length === 0 && (
+            <div className="empty">
+              {search ? 'Müşteri bulunamadı.' : overdueOnly ? 'Geciken borç yok.' : 'Henüz müşteri yok.'}
+            </div>
+          )}
+          <div className="list credit-list">
             {visible.map(c => {
-              const balance = balances.get(c.id) ?? 0;
+              const credit = credits.get(c.id);
               return (
                 <div key={c.id} className="list-row">
                   <div className="list-main">
@@ -96,8 +147,9 @@ export function CreditPage(props: {
                       {!c.isActive && <span className="pill-muted">Pasif</span>}
                     </div>
                     {c.phone && <div className="list-sub">{c.phone}</div>}
+                    <CreditFacts customer={c} credit={credit} today={today} />
                   </div>
-                  <BalanceText kurus={balance} />
+                  <BalanceText kurus={credit?.balanceKurus ?? 0} />
                 </div>
               );
             })}
@@ -130,6 +182,7 @@ export function CreditPage(props: {
                 onChange={e => setPhone(e.target.value)}
               />
             </label>
+            <CreditLimitField value={limit} onChange={setLimit} />
             <button type="submit" className="btn primary">
               Müşteri Ekle
             </button>

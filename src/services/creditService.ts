@@ -2,33 +2,79 @@ import { db, uid, type CreditPayment, type CreditSettleMethod, type Customer, ty
 import { formatKurus, normalizeTr } from '../domain/money';
 import { getBusinessDay } from '../utils/date';
 import { refundFromClosedDaysInTx } from './cashService';
-import { getSaleCreditKurus, isOpenUnassignedCredit } from './saleService';
+import { calcCustomerBalance, getCustomerBalance, getSaleCreditKurus, isOpenUnassignedCredit } from './saleService';
 
-/** Debt = credit sales - payments. Computed from records on every read, never stored. */
-export function calcCustomerBalance(sales: Sale[], payments: CreditPayment[]): number {
-  const owed = sales.filter(s => s.status !== 'cancelled').reduce((sum, s) => sum + getSaleCreditKurus(s), 0);
-  const paid = payments.filter(p => !p.cancelledAt).reduce((sum, p) => sum + p.amountKurus, 0);
-  return owed - paid;
+export { calcCustomerBalance, getCustomerBalance };
+
+export const OVERDUE_DAYS = 30;
+export const LONG_OVERDUE_DAYS = 60;
+
+export interface CustomerCredit {
+  balanceKurus: number;
+  /** Business day of the oldest credit sale that is not fully paid. */
+  oldestUnpaidDay?: string;
+  lastPaymentDay?: string;
 }
 
-/** Works inside or outside a transaction that covers sales and creditPayments. */
-export async function getCustomerBalance(customerId: string): Promise<number> {
-  const sales = await db.sales.where('customerId').equals(customerId).toArray();
-  const payments = await db.creditPayments.where('customerId').equals(customerId).toArray();
-  return calcCustomerBalance(sales, payments);
+/** Payments settle the oldest sales first. Computed from records on every read, never stored. */
+export function calcCustomerCredit(sales: Sale[], payments: CreditPayment[]): CustomerCredit {
+  const credit: CustomerCredit = { balanceKurus: calcCustomerBalance(sales, payments) };
+  let paidLeft = 0;
+  for (const p of payments) {
+    if (p.cancelledAt) continue;
+    paidLeft += p.amountKurus;
+    if (!credit.lastPaymentDay || p.businessDay > credit.lastPaymentDay) credit.lastPaymentDay = p.businessDay;
+  }
+  if (credit.balanceKurus <= 0) return credit;
+
+  const open = sales.filter(s => s.status !== 'cancelled' && getSaleCreditKurus(s) > 0);
+  open.sort((a, b) => a.businessDay.localeCompare(b.businessDay) || a.createdAt - b.createdAt);
+  for (const sale of open) {
+    paidLeft -= getSaleCreditKurus(sale);
+    if (paidLeft < 0) {
+      credit.oldestUnpaidDay = sale.businessDay;
+      break;
+    }
+  }
+  return credit;
+}
+
+/** Reads each table once, however many customers there are. */
+export async function getAllCustomerCredits(): Promise<Map<string, CustomerCredit>> {
+  const [sales, payments] = await db.transaction('r', [db.sales, db.creditPayments], () =>
+    // The customerId index only contains sales that have a customer
+    Promise.all([db.sales.orderBy('customerId').toArray(), db.creditPayments.toArray()]),
+  );
+  const records = new Map<string, { sales: Sale[]; payments: CreditPayment[] }>();
+  const recordsOf = (id: string) => {
+    let entry = records.get(id);
+    if (!entry) records.set(id, (entry = { sales: [], payments: [] }));
+    return entry;
+  };
+  for (const s of sales) if (s.customerId && s.status !== 'cancelled') recordsOf(s.customerId).sales.push(s);
+  for (const p of payments) if (!p.cancelledAt) recordsOf(p.customerId).payments.push(p);
+  return new Map([...records].map(([id, r]) => [id, calcCustomerCredit(r.sales, r.payments)]));
 }
 
 export async function getAllBalances(): Promise<Map<string, number>> {
-  const balances = new Map<string, number>();
-  const add = (id: string, delta: number) => balances.set(id, (balances.get(id) ?? 0) + delta);
-  // The customerId index only contains sales that have a customer
-  await db.sales.orderBy('customerId').each(s => {
-    if (s.customerId && s.status !== 'cancelled') add(s.customerId, getSaleCreditKurus(s));
-  });
-  await db.creditPayments.each(p => {
-    if (!p.cancelledAt) add(p.customerId, -p.amountKurus);
-  });
-  return balances;
+  return new Map([...(await getAllCustomerCredits())].map(([id, c]) => [id, c.balanceKurus]));
+}
+
+/** Business days the oldest debt has been waiting; undefined when nothing is owed. */
+export function getUnpaidAge(credit: CustomerCredit | undefined, today: string): number | undefined {
+  if (!credit?.oldestUnpaidDay) return undefined;
+  const days = (Date.parse(today) - Date.parse(credit.oldestUnpaidDay)) / 86_400_000;
+  return Math.max(0, Math.round(days));
+}
+
+export function isLimitExceeded(customer: Customer, balanceKurus: number): boolean {
+  return customer.creditLimitKurus !== undefined && balanceKurus > customer.creditLimitKurus;
+}
+
+function assertValidLimit(limitKurus: number | null | undefined): void {
+  if (limitKurus != null && (!Number.isSafeInteger(limitKurus) || limitKurus < 0)) {
+    throw new Error('Geçerli bir veresiye limiti girin.');
+  }
 }
 
 async function assertNameAvailable(name: string, exceptId?: string): Promise<void> {
@@ -47,14 +93,20 @@ function cleanName(name: string): string {
   return trimmed;
 }
 
-export async function createCustomer(input: { name: string; phone?: string }): Promise<Customer> {
+export async function createCustomer(input: {
+  name: string;
+  phone?: string;
+  creditLimitKurus?: number | null;
+}): Promise<Customer> {
   const name = cleanName(input.name);
+  assertValidLimit(input.creditLimitKurus);
   const phone = input.phone?.trim();
   const now = Date.now();
   const customer: Customer = {
     id: uid('cus-'),
     name,
     ...(phone ? { phone } : {}),
+    ...(input.creditLimitKurus != null ? { creditLimitKurus: input.creditLimitKurus } : {}),
     isActive: true,
     createdAt: now,
     updatedAt: now,
@@ -66,11 +118,21 @@ export async function createCustomer(input: { name: string; phone?: string }): P
   return customer;
 }
 
-export async function updateCustomer(id: string, input: { name: string; phone?: string }): Promise<void> {
+/** creditLimitKurus: null removes the limit, leaving it out keeps the current one. */
+export async function updateCustomer(
+  id: string,
+  input: { name: string; phone?: string; creditLimitKurus?: number | null },
+): Promise<void> {
   const name = cleanName(input.name);
+  assertValidLimit(input.creditLimitKurus);
   await db.transaction('rw', db.customers, async () => {
     await assertNameAvailable(name, id);
-    await db.customers.update(id, { name, phone: input.phone?.trim() || undefined, updatedAt: Date.now() });
+    await db.customers.update(id, {
+      name,
+      phone: input.phone?.trim() || undefined,
+      ...(input.creditLimitKurus !== undefined ? { creditLimitKurus: input.creditLimitKurus ?? undefined } : {}),
+      updatedAt: Date.now(),
+    });
   });
 }
 

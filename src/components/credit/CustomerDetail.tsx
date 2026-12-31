@@ -4,19 +4,23 @@ import { db, type CreditPayment, type CreditSettleMethod, type Customer, type Sa
 import { PAYMENT_LABELS, formatKurus, parseKurusInput } from '../../domain/money';
 import {
   addCreditPayment,
-  calcCustomerBalance,
+  calcCustomerCredit,
   cancelCreditPayment,
   deleteCustomer,
   moveCreditSale,
   setCustomerActive,
   updateCustomer,
 } from '../../services/creditService';
+import { useToday } from '../../hooks/useToday';
 import { getSaleCreditKurus } from '../../services/saleService';
 import { formatDateTimeTr } from '../../utils/date';
 import { copyTextSafely } from '../../utils/download';
 import { whatsAppPhone } from '../../utils/phone';
 import type { ConfirmOptions } from '../ConfirmModal';
 import { Modal } from '../Modal';
+import { CreditLimitField } from './CreditLimitField';
+import { CreditFacts } from './CreditFacts';
+import { formatLimitInput, parseLimitInput } from './creditLimitInput';
 import { CustomerPicker } from './CustomerPicker';
 import { SettleMethodPicker } from './SettleMethodPicker';
 
@@ -44,12 +48,15 @@ export function CustomerDetail(props: {
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [name, setName] = useState(customer.name);
-  const [phone, setPhone] = useState(customer.phone ?? '');
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [limit, setLimit] = useState('');
   const [movingSale, setMovingSale] = useState<Sale | null>(null);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
-  const balance = calcCustomerBalance(sales, payments);
+  const today = useToday(settings?.dayStartHour ?? 0);
+  const credit = calcCustomerCredit(sales, payments);
+  const balance = credit.balanceKurus;
   const entries: Entry[] = [
     ...sales.map(sale => ({ kind: 'sale' as const, at: sale.createdAt, sale })),
     ...payments.map(payment => ({ kind: 'payment' as const, at: payment.createdAt, payment })),
@@ -100,9 +107,15 @@ export function CustomerDetail(props: {
 
   const handleSaveCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (await run(() => updateCustomer(customer.id, { name, phone }), 'Müşteri güncellendi.', 'Müşteri güncellenemedi.')) {
-      setEditing(false);
-    }
+    const save = async () => updateCustomer(customer.id, { name, phone, creditLimitKurus: parseLimitInput(limit) });
+    if (await run(save, 'Müşteri güncellendi.', 'Müşteri güncellenemedi.')) setEditing(false);
+  };
+
+  const startEditing = () => {
+    setName(customer.name);
+    setPhone(customer.phone ?? '');
+    setLimit(formatLimitInput(customer.creditLimitKurus));
+    setEditing(true);
   };
 
   const handleDelete = () =>
@@ -144,6 +157,9 @@ export function CustomerDetail(props: {
             <div className="stat-label">{balance < 0 ? 'Müşteri Alacaklı' : 'Kalan Borç'}</div>
             <div className="stat-value">{formatKurus(Math.abs(balance))}</div>
             {customer.phone && <div className="stat-sub">{customer.phone}</div>}
+          </div>
+          <div className="credit-detail-facts">
+            <CreditFacts customer={customer} credit={credit} today={today} showLimit />
           </div>
 
           <h3 style={{ margin: '18px 0 10px' }}>Tahsilat Al</h3>
@@ -207,6 +223,7 @@ export function CustomerDetail(props: {
                 <span className="label">Telefon</span>
                 <input className="input" type="tel" value={phone} maxLength={30} onChange={e => setPhone(e.target.value)} />
               </label>
+              <CreditLimitField value={limit} onChange={setLimit} />
               <div className="form-actions">
                 <button type="submit" className="btn primary">
                   Kaydet
@@ -214,11 +231,7 @@ export function CustomerDetail(props: {
                 <button
                   type="button"
                   className="btn"
-                  onClick={() => {
-                    setName(customer.name);
-                    setPhone(customer.phone ?? '');
-                    setEditing(false);
-                  }}
+                  onClick={() => setEditing(false)}
                 >
                   Vazgeç
                 </button>
@@ -226,7 +239,7 @@ export function CustomerDetail(props: {
             </form>
           ) : (
             <div className="banner-actions">
-              <button type="button" className="btn small" onClick={() => setEditing(true)}>
+              <button type="button" className="btn small" onClick={startEditing}>
                 Bilgileri Düzenle
               </button>
               {entries.length === 0 ? (

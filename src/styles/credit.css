@@ -1,0 +1,7 @@
+.credit-sort { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.credit-sort .label { margin-bottom: 0; }
+.credit-sort .input { flex: 1; width: auto; min-width: 0; }
+.credit-list .customer-name-btn { min-height: 44px; overflow-wrap: anywhere; }
+.credit-facts .pill-warn, .credit-facts .pill-cancel { font-size: 13px; }
+.credit-detail-facts { margin-top: 10px; }
+.credit-limit-hint { margin-top: 6px; }

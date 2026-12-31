@@ -47,7 +47,7 @@ import {
   updateCartItemQty,
 } from '../services/cartService';
 import { applySectorTemplate, SECTOR_TEMPLATES, type SectorTemplateKey } from '../services/productService';
-import { completeSale, InsufficientStockError } from '../services/saleService';
+import { completeSale, CreditLimitError, InsufficientStockError } from '../services/saleService';
 
 type QtyMode = 'g' | 'kg';
 
@@ -505,7 +505,7 @@ export function SalePage(props: {
     }
   };
 
-  const executeCompleteSale = async (allowNegativeStockConfirmed = false) => {
+  const executeCompleteSale = async (confirmed: { stock?: boolean; creditLimit?: boolean } = {}) => {
     if (cartItems.length === 0 || completing) return;
     if (splitOpen) {
       if (calc.splitEval.error || calc.splitEval.cashRawKurus === null) {
@@ -520,7 +520,8 @@ export function SalePage(props: {
         discountType,
         discountInput,
         settings,
-        allowNegativeStockConfirmed,
+        allowNegativeStockConfirmed: confirmed.stock,
+        creditLimitConfirmed: confirmed.creditLimit,
         ...(splitOpen && calc.splitEval.cashRawKurus !== null
           ? { splitCashKurus: calc.splitEval.cashRawKurus, splitSecondLeg }
           : {}),
@@ -539,7 +540,16 @@ export function SalePage(props: {
             message: `Şu ürünlerde stok yetersiz: ${err.productNames.join(', ')}. Stok eksiye düşerek satış tamamlansın mı?`,
             confirmLabel: 'Yine de Tamamla',
           },
-          () => void executeCompleteSale(true),
+          () => void executeCompleteSale({ ...confirmed, stock: true }),
+        );
+      } else if (err instanceof CreditLimitError) {
+        askConfirm(
+          {
+            title: 'Veresiye Limiti Aşılıyor',
+            message: `${err.customerName} için limit: ${formatKurus(err.limitKurus)}\nŞu anki borç: ${formatKurus(err.balanceKurus)}\nBu satıştan sonra: ${formatKurus(err.newBalanceKurus)}\n\nYine de veresiye yazılsın mı?`,
+            confirmLabel: 'Yine de Tamamla',
+          },
+          () => void executeCompleteSale({ ...confirmed, creditLimit: true }),
         );
       } else {
         onErr(err instanceof Error ? err.message : 'Satış kaydedilemedi.');
@@ -703,7 +713,7 @@ export function SalePage(props: {
             onEditingTareChange={setEditingCartTare}
             onSaveEditItem={(e, it) => void handleSaveEditItem(e, it)}
             onCancelEditItem={() => setEditingCartItemId(null)}
-            onRemoveItem={id => void removeCartItem(id).catch(err => onErr(err instanceof Error ? err.message : 'Silinemedi.'))}
+            onRemoveItem={id => void removeCartItem(id).then(() => { if (cartItems.length === 1) resetTransientPaymentState(); }).catch(err => onErr(err instanceof Error ? err.message : 'Silinemedi.'))}
             onStepPiece={(id, d) => void stepCartItemPiece(id, d).catch(err => onErr(err instanceof Error ? err.message : 'Güncellenemedi.'))}
             onOpenDiscount={() => setDiscountOpen(true)}
             onDiscountChange={(t, v) => void handleDiscountChange(t, v)}
@@ -721,7 +731,7 @@ export function SalePage(props: {
             onCustomerChange={setCustomerId}
             onErr={onErr}
             onCashGivenChange={setCashGivenInput}
-            onCompleteSale={() => void executeCompleteSale(false)}
+            onCompleteSale={() => void executeCompleteSale()}
           />
         </div>
       </section>

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, type Customer } from '../../db';
 import { formatKurus, normalizeTr } from '../../domain/money';
-import { createCustomer, getAllBalances } from '../../services/creditService';
+import { createCustomer, getAllBalances, isLimitExceeded } from '../../services/creditService';
 
 const MAX_VISIBLE = 6;
 
@@ -35,12 +35,25 @@ export function CustomerPicker(props: {
   }, [customers, balances, query, excludeId]);
 
   const selected = customers.find(c => c.id === selectedId);
+  const selectedBalance = selected ? (balances.get(selected.id) ?? 0) : 0;
   if (selected) {
     return (
       <div className="customer-selected">
         <div>
           <strong>{selected.name}</strong>
-          <div className="muted small">Mevcut borç: {formatKurus(balances.get(selected.id) ?? 0)}</div>
+          <div className="muted small">
+            {selectedBalance < 0
+              ? `Müşteri alacaklı: ${formatKurus(-selectedBalance)}`
+              : `Mevcut borç: ${formatKurus(selectedBalance)}`}
+          </div>
+          {selected.creditLimitKurus !== undefined &&
+            (isLimitExceeded(selected, selectedBalance) ? (
+              <span className="pill-warn">
+                Limit {formatKurus(selectedBalance - selected.creditLimitKurus)} aşılmış
+              </span>
+            ) : (
+              <div className="muted small">Kalan limit: {formatKurus(selected.creditLimitKurus - selectedBalance)}</div>
+            ))}
         </div>
         <button type="button" className="btn small" onClick={() => onSelect(null)}>
           Değiştir
@@ -49,7 +62,7 @@ export function CustomerPicker(props: {
     );
   }
 
-  const exactMatch = customers.some(c => normalizeTr(c.name) === query);
+  const exactMatch = customers.find(c => normalizeTr(c.name) === query);
   const canCreate = query.length >= 2 && !exactMatch;
 
   const create = async () => {
@@ -91,6 +104,11 @@ export function CustomerPicker(props: {
           </button>
         )}
       </div>
+      {exactMatch && !exactMatch.isActive && (
+        <div className="muted small" style={{ marginTop: 6 }}>
+          {exactMatch.name} pasif durumda. Veresiye ekranından aktif edebilirsiniz.
+        </div>
+      )}
     </div>
   );
 }

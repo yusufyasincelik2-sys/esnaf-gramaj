@@ -4,6 +4,7 @@ import {
   uid,
   type CartItem,
   type CostCoverage,
+  type CreditPayment,
   type CreditSettleMethod,
   type Sale,
   type Settings,
@@ -37,12 +38,27 @@ export class InsufficientStockError extends Error {
   }
 }
 
+export class CreditLimitError extends Error {
+  customerName: string;
+  limitKurus: number;
+  balanceKurus: number;
+  newBalanceKurus: number;
+  constructor(customerName: string, limitKurus: number, balanceKurus: number, newBalanceKurus: number) {
+    super(`${customerName} için veresiye limiti (${formatKurus(limitKurus)}) aşılıyor.`);
+    this.customerName = customerName;
+    this.limitKurus = limitKurus;
+    this.balanceKurus = balanceKurus;
+    this.newBalanceKurus = newBalanceKurus;
+  }
+}
+
 export interface CompleteSaleParams {
   paymentMethod: PaymentMethod;
   discountType: DiscountType;
   discountInput: string;
   settings?: Settings;
   allowNegativeStockConfirmed?: boolean;
+  creditLimitConfirmed?: boolean;
   splitCashKurus?: number;
   splitSecondLeg?: SplitSecondLegMethod;
   /** Required whenever any part of the sale is on credit. */
@@ -90,7 +106,8 @@ export async function completeSale(params: CompleteSaleParams): Promise<Sale> {
 
   let createdSale: Sale | null = null;
 
-  await db.transaction('rw', [db.sales, db.cart, db.products, db.stockMovements, db.counters, db.customers], async () => {
+  const tables = [db.sales, db.cart, db.products, db.stockMovements, db.counters, db.customers, db.creditPayments];
+  await db.transaction('rw', tables, async () => {
     const activeCart = await db.cart.get('active');
     const items = activeCart?.items ?? [];
     if (items.length === 0) {
@@ -168,6 +185,19 @@ export async function completeSale(params: CompleteSaleParams): Promise<Sale> {
     const hasCredit = splitPayments ? splitPayments.some(sp => sp.method === 'credit') : paymentMethod === 'credit';
     const customer = hasCredit && params.customerId ? await db.customers.get(params.customerId) : undefined;
     if (hasCredit && !customer) throw new Error('Veresiye satış için müşteri seçin.');
+    if (customer && !customer.isActive) {
+      throw new Error(`${customer.name} pasif durumda. Veresiye yazmak için önce Veresiye ekranından aktif edin.`);
+    }
+    if (customer?.creditLimitKurus !== undefined && !params.creditLimitConfirmed) {
+      const creditKurus = splitPayments
+        ? splitPayments.filter(sp => sp.method === 'credit').reduce((s, sp) => s + sp.amountKurus, 0)
+        : totalKurus;
+      const balanceKurus = await getCustomerBalance(customer.id);
+      const newBalanceKurus = balanceKurus + creditKurus;
+      if (creditKurus > 0 && newBalanceKurus > customer.creditLimitKurus) {
+        throw new CreditLimitError(customer.name, customer.creditLimitKurus, balanceKurus, newBalanceKurus);
+      }
+    }
 
     const costStats = computeCostStats(items);
     const profitKurus =
@@ -329,6 +359,20 @@ export function getSaleCreditKurus(sale: Sale): number {
       .reduce((s, sp) => s + sp.amountKurus, 0);
   }
   return sale.paymentMethod === 'credit' ? sale.totalKurus : 0;
+}
+
+/** Debt = credit sales - payments. Computed from records on every read, never stored. */
+export function calcCustomerBalance(sales: Sale[], payments: CreditPayment[]): number {
+  const owed = sales.filter(s => s.status !== 'cancelled').reduce((sum, s) => sum + getSaleCreditKurus(s), 0);
+  const paid = payments.filter(p => !p.cancelledAt).reduce((sum, p) => sum + p.amountKurus, 0);
+  return owed - paid;
+}
+
+/** Works inside or outside a transaction that covers sales and creditPayments. */
+export async function getCustomerBalance(customerId: string): Promise<number> {
+  const sales = await db.sales.where('customerId').equals(customerId).toArray();
+  const payments = await db.creditPayments.where('customerId').equals(customerId).toArray();
+  return calcCustomerBalance(sales, payments);
 }
 
 /** Settles a credit sale that has no customer. Customer debts are paid with addCreditPayment. */
