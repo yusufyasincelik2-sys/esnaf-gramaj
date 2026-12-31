@@ -1,5 +1,14 @@
 import type { Table } from 'dexie';
-import { db, ensureDefaults, type CounterEntry, type Sale } from '../db';
+import {
+  createDefaultSettings,
+  db,
+  ensureDefaults,
+  PIN_SETTING_KEYS,
+  pickPinSettings,
+  type CounterEntry,
+  type Sale,
+  type Settings,
+} from '../db';
 import {
   CURRENT_SCHEMA_VERSION,
   parseAndMigrateBackupStrict,
@@ -53,18 +62,30 @@ async function streamTableJsonArray<T extends { id: string }>(table: Table<T, st
   return parts;
 }
 
+/** The PIN belongs to this device: a 4-6 digit PIN could be guessed offline from its hash in a backup file. */
+async function settingsForBackup(): Promise<Settings[]> {
+  return (await db.settings.toArray()).map(row => {
+    const copy = { ...row };
+    for (const key of PIN_SETTING_KEYS) delete copy[key];
+    return copy;
+  });
+}
+
 /** Build a chunked JSON Blob without allocating one monolithic JSON string in memory. */
 export async function createChunkedBackupBlob(exportedAt = Date.now()): Promise<Blob> {
-  const [categories, products, cart, settings, counters, customers, creditPayments, cashMovements, dayClosings] = await Promise.all([
+  const [categories, products, cart, settings, counters, customers, creditPayments, cashMovements, dayClosings, suppliers, purchases, supplierPayments] = await Promise.all([
     db.categories.toArray(),
     db.products.toArray(),
     db.cart.toArray(),
-    db.settings.toArray(),
+    settingsForBackup(),
     db.counters.toArray(),
     db.customers.toArray(),
     db.creditPayments.toArray(),
     db.cashMovements.toArray(),
     db.dayClosings.toArray(),
+    db.suppliers.toArray(),
+    db.purchases.toArray(),
+    db.supplierPayments.toArray(),
   ]);
 
   const salesParts = await streamTableJsonArray(db.sales);
@@ -81,6 +102,9 @@ export async function createChunkedBackupBlob(exportedAt = Date.now()): Promise<
     `"creditPayments":${JSON.stringify(creditPayments)},`,
     `"cashMovements":${JSON.stringify(cashMovements)},`,
     `"dayClosings":${JSON.stringify(dayClosings)},`,
+    `"suppliers":${JSON.stringify(suppliers)},`,
+    `"purchases":${JSON.stringify(purchases)},`,
+    `"supplierPayments":${JSON.stringify(supplierPayments)},`,
     `"sales":`,
     ...salesParts,
     `,"stockMovements":`,
@@ -92,11 +116,11 @@ export async function createChunkedBackupBlob(exportedAt = Date.now()): Promise<
 }
 
 export async function createBackupPayload(): Promise<BackupPayload> {
-  const [categories, products, cart, settings, sales, stockMovements, counters, customers, creditPayments, cashMovements, dayClosings] = await Promise.all([
+  const [categories, products, cart, settings, sales, stockMovements, counters, customers, creditPayments, cashMovements, dayClosings, suppliers, purchases, supplierPayments] = await Promise.all([
     db.categories.toArray(),
     db.products.toArray(),
     db.cart.toArray(),
-    db.settings.toArray(),
+    settingsForBackup(),
     db.sales.toArray(),
     db.stockMovements.toArray(),
     db.counters.toArray(),
@@ -104,12 +128,15 @@ export async function createBackupPayload(): Promise<BackupPayload> {
     db.creditPayments.toArray(),
     db.cashMovements.toArray(),
     db.dayClosings.toArray(),
+    db.suppliers.toArray(),
+    db.purchases.toArray(),
+    db.supplierPayments.toArray(),
   ]);
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     app: 'esnaf-gramaj',
     exportedAt: Date.now(),
-    data: { categories, products, cart, settings, sales, stockMovements, counters, customers, creditPayments, cashMovements, dayClosings },
+    data: { categories, products, cart, settings, sales, stockMovements, counters, customers, creditPayments, cashMovements, dayClosings, suppliers, purchases, supplierPayments },
   };
 }
 
@@ -186,11 +213,15 @@ export async function restoreBackupWithSafety(payload: BackupPayload): Promise<{
     'rw',
     db.tables,
     async () => {
+      const current = await db.settings.get('main');
       await Promise.all(db.tables.map(t => t.clear()));
       await bulkPutChunked(db.categories, payload.data.categories);
       await bulkPutChunked(db.products, payload.data.products);
       await bulkPutChunked(db.cart, payload.data.cart);
-      await bulkPutChunked(db.settings, payload.data.settings);
+      await db.settings.put({
+        ...(payload.data.settings[0] ?? createDefaultSettings()),
+        ...pickPinSettings(current),
+      });
       await bulkPutChunked(db.sales, payload.data.sales);
       await bulkPutChunked(db.stockMovements, payload.data.stockMovements);
       await bulkPutChunked(db.counters, reseededCounters);
@@ -198,6 +229,9 @@ export async function restoreBackupWithSafety(payload: BackupPayload): Promise<{
       await bulkPutChunked(db.creditPayments, payload.data.creditPayments);
       await bulkPutChunked(db.cashMovements, payload.data.cashMovements);
       await bulkPutChunked(db.dayClosings, payload.data.dayClosings);
+      await bulkPutChunked(db.suppliers, payload.data.suppliers);
+      await bulkPutChunked(db.purchases, payload.data.purchases);
+      await bulkPutChunked(db.supplierPayments, payload.data.supplierPayments);
     },
   );
 

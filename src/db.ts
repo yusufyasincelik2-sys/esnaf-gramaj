@@ -15,6 +15,7 @@ export interface Product {
   id: string;
   categoryId: string;
   name: string;
+  barcode?: string; // digits/letters as printed on the package, unique per product
   unitPrice10k: number; // 1/10000 TL
   costPrice10k?: number; // optional purchase price in 1/10000 TL
   priceUnit: PriceUnit; // 'kg' | 'g' | 'piece'
@@ -105,6 +106,7 @@ export interface StockMovement {
   quantityDelta: number; // gramTenths or pieces (+ or -)
   unit: 'g' | 'piece';
   saleId?: string;
+  purchaseId?: string;
   costKurusSnapshot?: number;
   note?: string;
   createdAt: number;
@@ -119,9 +121,59 @@ export interface Customer {
   id: string;
   name: string;
   phone?: string;
+  /** Highest debt allowed before a credit sale asks for confirmation; undefined = no limit. */
+  creditLimitKurus?: number;
   isActive: boolean;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface Supplier {
+  id: string;
+  name: string;
+  phone?: string;
+  isActive: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PurchaseItem {
+  id: string;
+  productId: string;
+  productNameSnapshot: string;
+  unit: 'g' | 'piece';
+  quantity: number; // gramTenths or pieces
+  lineTotalKurus: number;
+  /** Set only when the purchase changed the product's cost price; lets a cancellation undo it. */
+  newCostPrice10k?: number;
+  previousCostPrice10k?: number;
+}
+
+/** Goods bought from a supplier. Never deleted, only cancelled. */
+export interface Purchase {
+  id: string;
+  supplierId: string;
+  supplierName: string; // snapshot
+  businessDay: string;
+  items: PurchaseItem[];
+  totalKurus: number;
+  note?: string;
+  createdAt: number;
+  cancelledAt?: number;
+}
+
+/** Money paid to a supplier. Never deleted, only cancelled. */
+export interface SupplierPayment {
+  id: string;
+  supplierId: string;
+  /** Set when the payment was made together with a purchase. */
+  purchaseId?: string;
+  amountKurus: number;
+  method: CreditSettleMethod;
+  businessDay: string;
+  note?: string;
+  createdAt: number;
+  cancelledAt?: number;
 }
 
 /** Money received against a customer's debt. Never deleted, only cancelled. */
@@ -147,6 +199,8 @@ export interface CashMovement {
   note?: string;
   /** Closed day whose cancelled sale or payment was handed back. */
   refundForDay?: string;
+  /** Expense written by a cash payment to a supplier; undone from the supplier page only. */
+  supplierPaymentId?: string;
   createdAt: number;
   cancelledAt?: number;
 }
@@ -200,6 +254,23 @@ export interface Settings {
   lastBackupAt?: number;
 }
 
+/** Lock settings of this device. Never written to backups and never replaced by a restore. */
+export const PIN_SETTING_KEYS = [
+  'pinEnabled',
+  'pinHash',
+  'pinSalt',
+  'recoveryHash',
+  'recoverySalt',
+  'autoLockMinutes',
+  'failedPinAttempts',
+  'pinLockedUntil',
+] as const satisfies ReadonlyArray<keyof Settings>;
+
+export function pickPinSettings(settings: Settings | undefined): Partial<Settings> {
+  if (!settings) return {};
+  return Object.fromEntries(PIN_SETTING_KEYS.filter(k => settings[k] !== undefined).map(k => [k, settings[k]]));
+}
+
 export const DEFAULT_QUICK_WEIGHTS = [100, 250, 500, 1000];
 export const DEFAULT_TARE_PRESETS = [10, 15, 25, 45];
 
@@ -215,6 +286,9 @@ export class EsnafDB extends Dexie {
   creditPayments!: Table<CreditPayment, string>;
   cashMovements!: Table<CashMovement, string>;
   dayClosings!: Table<DayClosing, string>;
+  suppliers!: Table<Supplier, string>;
+  purchases!: Table<Purchase, string>;
+  supplierPayments!: Table<SupplierPayment, string>;
 
   constructor() {
     super('esnaf-gramaj-db');
@@ -287,6 +361,11 @@ export class EsnafDB extends Dexie {
     this.version(7).stores({
       cashMovements: 'id, businessDay',
       dayClosings: 'id',
+    });
+    this.version(8).stores({
+      suppliers: 'id, name',
+      purchases: 'id, supplierId, businessDay, createdAt',
+      supplierPayments: 'id, supplierId, purchaseId, businessDay, createdAt',
     });
 
     this.on('versionchange', () => {

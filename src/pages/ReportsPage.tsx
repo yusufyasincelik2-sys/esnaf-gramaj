@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { ConfirmOptions } from '../components/ConfirmModal';
 import type { Settings } from '../db';
 import { CashPage } from './CashPage';
+import { ProductProfitPage } from './ProductProfitPage';
 import { SalesPage } from './SalesPage';
 
 export function ReportsPage(props: {
@@ -10,7 +11,7 @@ export function ReportsPage(props: {
   onErr: (t: string) => void;
   askConfirm: (opts: ConfirmOptions, onConfirm: () => void) => void;
 }) {
-  const [view, setView] = useState<'sales' | 'cash'>('sales');
+  const [view, setView] = useState<'sales' | 'products' | 'cash'>('sales');
   return (
     <>
       <div className="subtabs">
@@ -24,6 +25,14 @@ export function ReportsPage(props: {
         </button>
         <button
           type="button"
+          className={view === 'products' ? 'chip active' : 'chip'}
+          aria-pressed={view === 'products'}
+          onClick={() => setView('products')}
+        >
+          Ürün Kârı
+        </button>
+        <button
+          type="button"
           className={view === 'cash' ? 'chip active' : 'chip'}
           aria-pressed={view === 'cash'}
           onClick={() => setView('cash')}
@@ -31,7 +40,9 @@ export function ReportsPage(props: {
           Kasa ve Gün Sonu
         </button>
       </div>
-      {view === 'sales' ? <SalesPage {...props} /> : <CashPage {...props} />}
+      {view === 'sales' && <SalesPage {...props} />}
+      {view === 'products' && <ProductProfitPage {...props} />}
+      {view === 'cash' && <CashPage {...props} />}
     </>
   );
 }

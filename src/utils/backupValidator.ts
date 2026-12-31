@@ -11,12 +11,16 @@ import {
   type DayClosing,
   type DraftCart,
   type Product,
+  type Purchase,
+  type PurchaseItem,
   type Sale,
   type Settings,
   type StockMovement,
+  type Supplier,
+  type SupplierPayment,
 } from '../db';
 
-export const CURRENT_SCHEMA_VERSION = 7;
+export const CURRENT_SCHEMA_VERSION = 8;
 export const WARN_BACKUP_BYTES = 25 * 1024 * 1024; // 25 MB warning threshold
 export const MAX_BACKUP_BYTES = 64 * 1024 * 1024; // 64 MB hard ceiling
 export const MAX_NESTING_DEPTH = 16;
@@ -31,6 +35,9 @@ const MAX_CUSTOMERS = 20_000;
 const MAX_CREDIT_PAYMENTS = 200_000;
 const MAX_CASH_MOVEMENTS = 200_000;
 const MAX_DAY_CLOSINGS = 20_000;
+const MAX_SUPPLIERS = 20_000;
+const MAX_PURCHASES = 200_000;
+const MAX_SUPPLIER_PAYMENTS = 200_000;
 
 export interface BackupData {
   categories: Category[];
@@ -44,6 +51,9 @@ export interface BackupData {
   creditPayments: CreditPayment[];
   cashMovements: CashMovement[];
   dayClosings: DayClosing[];
+  suppliers: Supplier[];
+  purchases: Purchase[];
+  supplierPayments: SupplierPayment[];
 }
 
 export interface BackupPayload {
@@ -144,6 +154,7 @@ function normalizeProduct(raw: unknown, idx: number): Product {
     id: asNonEmptyString(raw.id, 'product.id'),
     categoryId: asNonEmptyString(raw.categoryId, 'product.categoryId'),
     name: asNonEmptyString(raw.name, 'product.name'),
+    ...(typeof raw.barcode === 'string' && raw.barcode.trim() ? { barcode: raw.barcode.trim() } : {}),
     unitPrice10k: asFiniteInt(raw.unitPrice10k),
     ...(typeof raw.costPrice10k === 'number' && Number.isFinite(raw.costPrice10k)
       ? { costPrice10k: Math.trunc(raw.costPrice10k) }
@@ -253,6 +264,9 @@ function normalizeCustomer(raw: unknown): Customer {
     id: asNonEmptyString(raw.id, 'customer.id'),
     name: asNonEmptyString(raw.name, 'customer.name'),
     ...(typeof raw.phone === 'string' && raw.phone ? { phone: raw.phone } : {}),
+    ...(typeof raw.creditLimitKurus === 'number' && Number.isSafeInteger(raw.creditLimitKurus) && raw.creditLimitKurus >= 0
+      ? { creditLimitKurus: raw.creditLimitKurus }
+      : {}),
     isActive: raw.isActive === undefined ? true : Boolean(raw.isActive),
     createdAt: asFiniteInt(raw.createdAt, Date.now()),
     updatedAt: asFiniteInt(raw.updatedAt, Date.now()),
@@ -294,6 +308,7 @@ function normalizeCashMovement(raw: unknown): CashMovement {
     businessDay: asDay(raw.businessDay, 'cashMovement.businessDay'),
     ...(typeof raw.note === 'string' && raw.note ? { note: raw.note } : {}),
     ...(raw.refundForDay !== undefined ? { refundForDay: asDay(raw.refundForDay, 'cashMovement.refundForDay') } : {}),
+    ...(typeof raw.supplierPaymentId === 'string' && raw.supplierPaymentId ? { supplierPaymentId: raw.supplierPaymentId } : {}),
     createdAt: asFiniteInt(raw.createdAt),
     ...(typeof raw.cancelledAt === 'number' && Number.isFinite(raw.cancelledAt)
       ? { cancelledAt: Math.trunc(raw.cancelledAt) }
@@ -324,6 +339,68 @@ function normalizeDayClosing(raw: unknown): DayClosing {
     saleCount: asFiniteInt(raw.saleCount),
     ...(typeof raw.note === 'string' && raw.note ? { note: raw.note } : {}),
     closedAt: asFiniteInt(raw.closedAt),
+  };
+}
+
+function asPositiveInt(v: unknown, label: string): number {
+  const n = asFiniteInt(v);
+  if (n <= 0 || !Number.isSafeInteger(n)) throw new Error(`Yedek dosyasında geçersiz ${label} var.`);
+  return n;
+}
+
+function normalizeSupplier(raw: unknown): Supplier {
+  if (!isRecord(raw)) throw new Error('Toptancı kaydı bozuk.');
+  return {
+    id: asNonEmptyString(raw.id, 'supplier.id'),
+    name: asNonEmptyString(raw.name, 'supplier.name'),
+    ...(typeof raw.phone === 'string' && raw.phone ? { phone: raw.phone } : {}),
+    isActive: raw.isActive === undefined ? true : Boolean(raw.isActive),
+    createdAt: asFiniteInt(raw.createdAt, Date.now()),
+    updatedAt: asFiniteInt(raw.updatedAt, Date.now()),
+  };
+}
+
+function normalizePurchaseItem(raw: unknown): PurchaseItem {
+  if (!isRecord(raw)) throw new Error('Mal alışı kalemi bozuk.');
+  return {
+    id: asNonEmptyString(raw.id, 'purchaseItem.id'),
+    productId: asNonEmptyString(raw.productId, 'purchaseItem.productId'),
+    productNameSnapshot: asNonEmptyString(raw.productNameSnapshot, 'purchaseItem.productNameSnapshot'),
+    unit: asEnum(raw.unit, ['g', 'piece'] as const),
+    quantity: asPositiveInt(raw.quantity, 'alış miktarı'),
+    lineTotalKurus: asPositiveInt(raw.lineTotalKurus, 'alış tutarı'),
+    ...(raw.newCostPrice10k !== undefined ? { newCostPrice10k: asFiniteInt(raw.newCostPrice10k) } : {}),
+    ...(raw.previousCostPrice10k !== undefined ? { previousCostPrice10k: asFiniteInt(raw.previousCostPrice10k) } : {}),
+  };
+}
+
+function normalizePurchase(raw: unknown): Purchase {
+  if (!isRecord(raw) || !Array.isArray(raw.items)) throw new Error('Mal alışı kaydı bozuk.');
+  return {
+    id: asNonEmptyString(raw.id, 'purchase.id'),
+    supplierId: asNonEmptyString(raw.supplierId, 'purchase.supplierId'),
+    supplierName: asNonEmptyString(raw.supplierName, 'purchase.supplierName'),
+    businessDay: asDay(raw.businessDay, 'purchase.businessDay'),
+    items: raw.items.map(normalizePurchaseItem),
+    totalKurus: asPositiveInt(raw.totalKurus, 'alış tutarı'),
+    ...(typeof raw.note === 'string' && raw.note ? { note: raw.note } : {}),
+    createdAt: asFiniteInt(raw.createdAt),
+    ...(raw.cancelledAt !== undefined ? { cancelledAt: asFiniteInt(raw.cancelledAt) } : {}),
+  };
+}
+
+function normalizeSupplierPayment(raw: unknown): SupplierPayment {
+  if (!isRecord(raw)) throw new Error('Toptancı ödemesi kaydı bozuk.');
+  return {
+    id: asNonEmptyString(raw.id, 'supplierPayment.id'),
+    supplierId: asNonEmptyString(raw.supplierId, 'supplierPayment.supplierId'),
+    ...(typeof raw.purchaseId === 'string' && raw.purchaseId ? { purchaseId: raw.purchaseId } : {}),
+    amountKurus: asPositiveInt(raw.amountKurus, 'toptancı ödemesi'),
+    method: asEnum(raw.method, ['cash', 'card', 'transfer'] as const),
+    businessDay: asDay(raw.businessDay, 'supplierPayment.businessDay'),
+    ...(typeof raw.note === 'string' && raw.note ? { note: raw.note } : {}),
+    createdAt: asFiniteInt(raw.createdAt),
+    ...(raw.cancelledAt !== undefined ? { cancelledAt: asFiniteInt(raw.cancelledAt) } : {}),
   };
 }
 
@@ -379,6 +456,7 @@ function normalizeStockMovement(raw: unknown): StockMovement {
     quantityDelta: asFiniteInt(raw.quantityDelta, 0),
     unit: asEnum(raw.unit, ['g', 'piece'] as const),
     ...(typeof raw.saleId === 'string' ? { saleId: raw.saleId } : {}),
+    ...(typeof raw.purchaseId === 'string' ? { purchaseId: raw.purchaseId } : {}),
     ...(typeof raw.costKurusSnapshot === 'number' && Number.isFinite(raw.costKurusSnapshot)
       ? { costKurusSnapshot: Math.trunc(raw.costKurusSnapshot) }
       : {}),
@@ -510,6 +588,19 @@ export function parseAndMigrateBackupStrict(rawText: string): BackupPayload {
     throw new Error('Yedek dosyasında müşterisi bulunmayan veresiye kaydı var.');
   }
 
+  const suppliers = readTable(rawData.suppliers, 'toptancı', MAX_SUPPLIERS, normalizeSupplier);
+  const purchases = readTable(rawData.purchases, 'mal alışı', MAX_PURCHASES, normalizePurchase);
+  const supplierPayments = readTable(
+    rawData.supplierPayments,
+    'toptancı ödemesi',
+    MAX_SUPPLIER_PAYMENTS,
+    normalizeSupplierPayment,
+  );
+  const supplierIds = new Set(suppliers.map(x => x.id));
+  if ([...purchases, ...supplierPayments].some(x => !supplierIds.has(x.supplierId))) {
+    throw new Error('Yedek dosyasında toptancısı bulunmayan alış veya ödeme kaydı var.');
+  }
+
   const rawSettings = Array.isArray(rawData.settings) ? rawData.settings : [];
   const normalizedSettings = rawSettings.length > 0 ? [normalizeSettings(rawSettings[0])] : [];
 
@@ -529,6 +620,9 @@ export function parseAndMigrateBackupStrict(rawText: string): BackupPayload {
       creditPayments,
       cashMovements: readTable(rawData.cashMovements, 'kasa hareketi', MAX_CASH_MOVEMENTS, normalizeCashMovement),
       dayClosings: readTable(rawData.dayClosings, 'gün sonu', MAX_DAY_CLOSINGS, normalizeDayClosing),
+      suppliers,
+      purchases,
+      supplierPayments,
       stockMovements: Array.isArray(rawData.stockMovements) ? rawData.stockMovements.map(normalizeStockMovement) : [],
       counters: Array.isArray(rawData.counters) ? rawData.counters.map(normalizeCounter) : [],
     },

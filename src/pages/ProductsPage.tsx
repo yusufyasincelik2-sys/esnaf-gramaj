@@ -23,9 +23,20 @@ import {
   toggleProductFavorite,
 } from '../services/productService';
 import { CategoriesPage } from './CategoriesPage';
+import { LabelsPage } from './LabelsPage';
+import { PurchasesPage } from './PurchasesPage';
+import { ShoppingListPage } from './ShoppingListPage';
 
-type ProductsSubTab = 'list' | 'morning_prices' | 'categories';
-const SUB_TABS: ProductsSubTab[] = ['list', 'morning_prices', 'categories'];
+type ProductsSubTab = 'list' | 'morning_prices' | 'purchases' | 'shopping' | 'labels' | 'categories';
+const SUB_TABS: ProductsSubTab[] = ['list', 'morning_prices', 'purchases', 'shopping', 'labels', 'categories'];
+const SUB_TAB_LABELS: Record<ProductsSubTab, string> = {
+  list: 'Ürünler',
+  morning_prices: 'Sabah Fiyat Listesi',
+  purchases: 'Mal Alışı ve Toptancı',
+  shopping: 'Alınacaklar',
+  labels: 'Etiket Yazdır',
+  categories: 'Kategoriler',
+};
 
 export function ProductsPage(props: {
   settings?: Settings;
@@ -62,6 +73,9 @@ export function ProductsPage(props: {
   const tabRefs = useRef<Record<ProductsSubTab, HTMLButtonElement | null>>({
     list: null,
     morning_prices: null,
+    purchases: null,
+    shopping: null,
+    labels: null,
     categories: null,
   });
 
@@ -366,10 +380,10 @@ export function ProductsPage(props: {
         {SUB_TABS.map((t, idx) => {
           const label =
             t === 'list'
-              ? `Ürünler (${products.length})`
-              : t === 'morning_prices'
-                ? 'Sabah Fiyat Listesi'
-                : `Kategoriler (${categories.length})`;
+              ? `${SUB_TAB_LABELS.list} (${products.length})`
+              : t === 'categories'
+                ? `${SUB_TAB_LABELS.categories} (${categories.length})`
+                : SUB_TAB_LABELS[t];
           const active = subTab === t;
           return (
             <button
@@ -414,6 +428,24 @@ export function ProductsPage(props: {
             onDraftChange={handleDraftChange}
             onSaveAll={() => void handleSaveMorningPrices()}
           />
+        </div>
+      )}
+
+      {subTab === 'purchases' && (
+        <div id="ppanel-purchases" role="tabpanel" aria-labelledby="ptab-purchases" tabIndex={0}>
+          <PurchasesPage settings={settings} onOk={onOk} onErr={onErr} askConfirm={askConfirm} />
+        </div>
+      )}
+
+      {subTab === 'shopping' && (
+        <div id="ppanel-shopping" role="tabpanel" aria-labelledby="ptab-shopping" tabIndex={0}>
+          <ShoppingListPage settings={settings} onOk={onOk} onErr={onErr} askConfirm={askConfirm} />
+        </div>
+      )}
+
+      {subTab === 'labels' && (
+        <div id="ppanel-labels" role="tabpanel" aria-labelledby="ptab-labels" tabIndex={0}>
+          <LabelsPage settings={settings} onOk={onOk} onErr={onErr} askConfirm={askConfirm} />
         </div>
       )}
 
