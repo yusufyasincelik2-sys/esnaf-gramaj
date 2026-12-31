@@ -43,6 +43,8 @@ function cashSale(seq: number, productName: string, totalKurus: number): Sale {
   };
 }
 
+window.scrollTo = () => {}; // not in jsdom
+
 beforeEach(async () => {
   await Promise.all(db.tables.map(t => t.clear()));
   await ensureDefaults();
@@ -102,6 +104,20 @@ describe('ProductsPage', () => {
     expect(await db.stockMovements.count()).toBe(0);
   });
 
+  it('does not undo prices changed elsewhere while the form was open', async () => {
+    const h = await openEditor();
+    await db.products.update('p-neg', { unitPrice10k: 3_100_000, costPrice10k: 2_000_000 });
+    await screen.findByText(/310,00/);
+    fireEvent.change(screen.getByLabelText(/Ürün adı/), { target: { value: 'Ezine Peyniri' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+    await waitFor(() => expect(h.onOk).toHaveBeenCalled());
+    expect(await db.products.get('p-neg')).toMatchObject({
+      name: 'Ezine Peyniri',
+      unitPrice10k: 3_100_000,
+      costPrice10k: 2_000_000,
+    });
+  });
+
   it('still rejects a negative stock value typed by hand', async () => {
     const h = await openEditor();
     fireEvent.change(screen.getByLabelText(/Mevcut stok/), { target: { value: '-20' } });
@@ -111,6 +127,21 @@ describe('ProductsPage', () => {
 });
 
 describe('SettingsPage', () => {
+  it('saves the stock switch at once without dropping unsaved input', async () => {
+    const h = handlers();
+    const settings = createDefaultSettings();
+    const stats = { categories: 1, products: 0, sales: 0 };
+    const { rerender } = render(<SettingsPage {...h} stats={stats} settings={settings} />);
+    fireEvent.change(screen.getByLabelText(/İşletme adı/), { target: { value: 'Yeni Ad' } });
+    fireEvent.click(screen.getByLabelText(/Stok takibi aktif/));
+    await waitFor(() => expect(h.onOk).toHaveBeenCalledWith('Stok takibi açıldı.'));
+    const saved = await db.settings.get('main');
+    expect(saved?.stockEnabled).toBe(true);
+    rerender(<SettingsPage {...h} stats={stats} settings={{ ...settings, stockEnabled: true }} />);
+    expect(screen.getByLabelText(/İşletme adı/)).toHaveValue('Yeni Ad');
+    expect(screen.getByLabelText(/Stok takibi aktif/)).toBeChecked();
+  });
+
   it('keeps unsaved input when only the backup date changes', () => {
     const stats = { categories: 0, products: 0, sales: 0 };
     const settings = createDefaultSettings();

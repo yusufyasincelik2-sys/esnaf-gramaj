@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import type { ConfirmOptions } from '../components/ConfirmModal';
+import { useScrollToTop } from '../hooks/useScrollToTop';
 import { CreditFacts } from '../components/credit/CreditFacts';
 import { CreditLimitField } from '../components/credit/CreditLimitField';
 import { parseLimitInput } from '../components/credit/creditLimitInput';
@@ -31,6 +32,7 @@ export function CreditPage(props: {
   const credits = useLiveQuery(() => getAllCustomerCredits(), [], new Map<string, CustomerCredit>());
   const today = useToday(settings?.dayStartHour ?? 0);
   const [openId, setOpenId] = useState<string | null>(null);
+  useScrollToTop(openId);
   const [search, setSearch] = useState('');
   const [sortKey, setSortKey] = useState<SortKey>('debt');
   const [overdueOnly, setOverdueOnly] = useState(false);

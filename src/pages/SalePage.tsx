@@ -710,7 +710,10 @@ export function SalePage(props: {
               setTareOpen(true);
             }
           }}
-          onToggleReverse={() => setReverseOpen(v => !v)}
+          onToggleReverse={() => {
+            if (reverseOpen && activeNumpadTarget !== 'tare') setActiveNumpadTarget('qty');
+            setReverseOpen(!reverseOpen);
+          }}
           onToggleNumpad={() => setNumpadOpen(v => !v)}
           onCalcTarget={handleCalcTarget}
           onAddToCart={e => void handleAddToCart(e)}

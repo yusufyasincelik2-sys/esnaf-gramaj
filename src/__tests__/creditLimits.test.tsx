@@ -80,6 +80,8 @@ async function fillCart(totalKurus: number, productId = 'p-1') {
 const sell = (customerId: string, extra: object = {}) =>
   completeSale({ paymentMethod: 'credit', discountType: 'none', discountInput: '', customerId, ...extra });
 
+window.scrollTo = () => {}; // not in jsdom
+
 beforeEach(async () => {
   await Promise.all(db.tables.map(t => t.clear()));
   await ensureDefaults();

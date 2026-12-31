@@ -462,7 +462,7 @@ export function CartPanel(props: {
                       <input
                         className="input"
                         aria-label="Alınan nakit tutar"
-                        style={{ width: 105, minHeight: 38, padding: '4px 10px' }}
+                        style={{ width: 105, minHeight: 44, padding: '4px 10px' }}
                         inputMode="decimal"
                         placeholder="Tutar"
                         value={cashGivenInput}

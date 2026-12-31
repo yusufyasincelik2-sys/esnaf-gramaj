@@ -186,7 +186,7 @@ export async function completeSale(params: CompleteSaleParams): Promise<Sale> {
     const customer = hasCredit && params.customerId ? await db.customers.get(params.customerId) : undefined;
     if (hasCredit && !customer) throw new Error('Veresiye satış için müşteri seçin.');
     if (customer && !customer.isActive) {
-      throw new Error(`${customer.name} pasif durumda. Veresiye yazmak için önce Veresiye ekranından aktif edin.`);
+      throw new Error(`${customer.name} pasif durumda. Veresiye yazmak için Veresiye ekranında adını aratıp açın, “Aktif Et” düğmesine basın.`);
     }
     if (customer?.creditLimitKurus !== undefined && !params.creditLimitConfirmed) {
       const creditKurus = splitPayments

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import type { ConfirmOptions } from '../components/ConfirmModal';
+import { useScrollToTop } from '../hooks/useScrollToTop';
 import { PurchaseForm } from '../components/purchases/PurchaseForm';
 import { SupplierDetail } from '../components/purchases/SupplierDetail';
 import { db, type Settings, type Supplier } from '../db';
@@ -18,6 +19,7 @@ export function PurchasesPage(props: {
   const suppliers = useLiveQuery(() => db.suppliers.toArray(), [], [] as Supplier[]);
   const balances = useLiveQuery(() => getAllSupplierBalances(), [], new Map<string, number>());
   const [openId, setOpenId] = useState<string | null>(null);
+  useScrollToTop(openId);
   const [search, setSearch] = useState('');
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');

@@ -42,7 +42,8 @@ export function SupplierPicker(props: {
     .filter(s => s.isActive && (!query || normalizeTr(s.name).includes(query)))
     .sort((a, b) => a.name.localeCompare(b.name, 'tr'))
     .slice(0, MAX_VISIBLE);
-  const canCreate = query.length >= 2 && !suppliers.some(s => normalizeTr(s.name) === query);
+  const exactMatch = suppliers.find(s => normalizeTr(s.name) === query);
+  const canCreate = query.length >= 2 && !exactMatch;
 
   const create = async () => {
     if (saving) return;
@@ -89,6 +90,11 @@ export function SupplierPicker(props: {
           </button>
         )}
       </div>
+      {exactMatch && !exactMatch.isActive && (
+        <div className="muted small">
+          {exactMatch.name} pasif durumda. Toptancılar listesinde adını aratıp açın, “Aktif Et” düğmesine basın.
+        </div>
+      )}
     </div>
   );
 }

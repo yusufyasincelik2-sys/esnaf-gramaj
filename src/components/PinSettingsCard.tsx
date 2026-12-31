@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { db, type Settings } from '../db';
 import { generateRecoveryCode, generateSalt, hashSecret, verifySecret } from '../utils/auth';
 import { copyTextSafely } from '../utils/download';
@@ -6,10 +6,11 @@ import { copyTextSafely } from '../utils/download';
 export function PinSettingsCard(props: {
   settings?: Settings;
   onLockNow?: () => void;
+  onRecoveryPendingChange?: (pending: boolean) => void;
   onOk: (t: string) => void;
   onErr: (t: string) => void;
 }) {
-  const { settings, onLockNow, onOk, onErr } = props;
+  const { settings, onLockNow, onRecoveryPendingChange, onOk, onErr } = props;
   const pinEnabled = Boolean(settings?.pinEnabled && settings?.pinHash && settings?.pinSalt);
 
   const [newPin, setNewPin] = useState('');
@@ -18,6 +19,11 @@ export function PinSettingsCard(props: {
   const [autoLockMinutes, setAutoLockMinutes] = useState<string>(String(settings?.autoLockMinutes ?? 0));
   const [recoveryShown, setRecoveryShown] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    onRecoveryPendingChange?.(recoveryShown !== null);
+    return () => onRecoveryPendingChange?.(false);
+  }, [recoveryShown, onRecoveryPendingChange]);
 
   const handleEnablePin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -96,6 +102,8 @@ export function PinSettingsCard(props: {
       setConfirmPin('');
       setRecoveryShown(null);
       onOk('Giriş PIN kilidi kaldırıldı.');
+    } catch (err) {
+      onErr(err instanceof Error ? err.message : 'PIN kaldırılamadı.');
     } finally {
       setBusy(false);
     }
@@ -103,9 +111,12 @@ export function PinSettingsCard(props: {
 
   const handleAutoLockChange = async (val: string) => {
     setAutoLockMinutes(val);
-    if (pinEnabled) {
+    if (!pinEnabled) return;
+    try {
       await db.settings.update('main', { autoLockMinutes: Number(val) || 0 });
       onOk('Otomatik kilit süresi güncellendi.');
+    } catch {
+      onErr('Otomatik kilit süresi kaydedilemedi.');
     }
   };
 

@@ -48,7 +48,8 @@ export function FeedbackPanel(props: { onOk: (t: string) => void; onErr: (t: str
         </button>
       </div>
       <p className="muted small note">
-        Mesaja yalnızca yazdığınız metin, uygulama sürümü ve tarayıcı bilgisi eklenir. Satış ve müşteri kayıtlarınız
+        Mesaja yalnızca yazdığınız metin, uygulama sürümü, ekran boyutu ve tarayıcı bilgisi eklenir. WhatsApp
+        açılınca uygulamayı size gönderen kişiyi seçin. Satış ve müşteri kayıtlarınız
         gönderilmez. Sürüm: {__APP_VERSION__}
       </p>
     </div>

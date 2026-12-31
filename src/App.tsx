@@ -2,6 +2,8 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 import { useAutoUpdate } from './hooks/useAutoUpdate';
+import { useScrollToTop } from './hooks/useScrollToTop';
+import { formDrafts } from './services/formDrafts';
 import { ConfirmModal, type ConfirmOptions } from './components/ConfirmModal';
 import { LockScreen } from './components/LockScreen';
 import { db, type DraftCart } from './db';
@@ -19,6 +21,7 @@ const SettingsPage = lazy(() => import('./pages/SettingsPage').then(m => ({ defa
 type Tab = 'sale' | 'sales' | 'credit' | 'products' | 'settings';
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const TOAST_DURATION_MS = 5500;
+const RECOVERY_PENDING_TEXT = 'Önce kurtarma kodunu not alın ve “Not Aldım, Kapat” düğmesine basın.';
 const VALID_TABS: readonly Tab[] = ['sale', 'sales', 'credit', 'products', 'settings'];
 
 function getInitialTab(): Tab {
@@ -50,6 +53,9 @@ export default function App() {
   const [confirmState, setConfirmState] = useState<(ConfirmOptions & { onConfirm: () => void }) | null>(null);
   // null until the settings are read; turning the PIN on later must not lock the screen that shows the recovery code
   const [locked, setLocked] = useState<boolean | null>(null);
+  const [recoveryPending, setRecoveryPending] = useState(false);
+  const channelRef = useRef<BroadcastChannel | null>(null);
+  useScrollToTop(tab);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bannerPausedRef = useRef(false);
 
@@ -79,6 +85,7 @@ export default function App() {
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
     const channel = new BroadcastChannel('esnaf-gramaj-tab');
+    channelRef.current = channel;
     const onMessage = (event: MessageEvent) => {
       const msg = event.data;
       if (msg === 'ping') {
@@ -86,6 +93,10 @@ export default function App() {
         channel.postMessage('pong');
       } else if (msg === 'pong') {
         setOtherTabDetected(true);
+      } else if (msg === 'lock') {
+        setConfirmState(null);
+        setBanner(null);
+        setLocked(true);
       } else if (
         msg === 'restore-complete' ||
         (typeof msg === 'object' && msg !== null && (msg as { type?: string }).type === 'restore-complete')
@@ -97,6 +108,7 @@ export default function App() {
     channel.postMessage('ping');
     return () => {
       channel.removeEventListener('message', onMessage);
+      channelRef.current = null;
       channel.close();
     };
   }, []);
@@ -193,6 +205,10 @@ export default function App() {
   const switchTab = useCallback(
     (nextTab: Tab) => {
       if (nextTab === tab) return;
+      if (recoveryPending) {
+        showErr(RECOVERY_PENDING_TEXT);
+        return;
+      }
       if (tab === 'products' && productsDirty) {
         askConfirm(
           {
@@ -201,6 +217,7 @@ export default function App() {
             confirmLabel: 'Çık',
           },
           () => {
+            formDrafts.prices = {};
             setProductsDirty(false);
             setTab(nextTab);
           },
@@ -209,7 +226,7 @@ export default function App() {
       }
       setTab(nextTab);
     },
-    [tab, productsDirty, askConfirm],
+    [tab, productsDirty, recoveryPending, askConfirm, showErr],
   );
 
   const folderIssue = useDailyFolderBackup(settings, salesCount > 0);
@@ -228,8 +245,8 @@ export default function App() {
     try {
       const message = await saveBackup();
       if (message) showOk(message);
-    } catch {
-      showErr('Yedek oluşturulamadı.');
+    } catch (err) {
+      showErr(err instanceof Error ? err.message : 'Yedek oluşturulamadı.');
     }
   };
 
@@ -244,10 +261,20 @@ export default function App() {
     setLocked(true);
   }, []);
 
+  const handleLockClick = () => {
+    if (recoveryPending) {
+      showErr(RECOVERY_PENDING_TEXT);
+      return;
+    }
+    channelRef.current?.postMessage('lock');
+    lockNow();
+  };
+
   // Auto-lock after configured idle minutes
   useEffect(() => {
     const minutes = settings?.autoLockMinutes ?? 0;
-    if (!pinEnabled || isLocked || minutes <= 0) return;
+    // The recovery code is shown only once, so it stays until it is written down
+    if (!pinEnabled || isLocked || recoveryPending || minutes <= 0) return;
     const ms = minutes * 60_000;
     let lastActivity = Date.now();
     // Timers stop while a phone sleeps, so the elapsed time decides, not the timer itself
@@ -273,7 +300,7 @@ export default function App() {
       for (const ev of events) window.removeEventListener(ev, onActivity, { capture: true });
       document.removeEventListener('visibilitychange', lockIfIdle);
     };
-  }, [pinEnabled, isLocked, settings?.autoLockMinutes, lockNow]);
+  }, [pinEnabled, isLocked, recoveryPending, settings?.autoLockMinutes, lockNow]);
 
   // Nothing may be visible before it is known whether a PIN is set
   if (!settings) return <div className="app" />;
@@ -297,7 +324,7 @@ export default function App() {
           </div>
         </div>
         {pinEnabled && (
-          <button type="button" className="btn small mobile-only-inline" onClick={lockNow}>
+          <button type="button" className="btn small mobile-only-inline" onClick={handleLockClick}>
             🔒 Kilitle
           </button>
         )}
@@ -349,7 +376,7 @@ export default function App() {
               type="button"
               className="tab"
               aria-label="Ekranı kilitle"
-              onClick={lockNow}
+              onClick={handleLockClick}
             >
               🔒 Kilitle
             </button>
@@ -470,7 +497,8 @@ export default function App() {
                 stats={{ categories: categoriesCount, products: productsCount, sales: salesCount }}
                 needRefresh={needRefresh}
                 onUpdateSw={() => void updateServiceWorker(true)}
-                onLockNow={lockNow}
+                onLockNow={handleLockClick}
+                onRecoveryPendingChange={setRecoveryPending}
                 onOk={showOk}
                 onErr={showErr}
                 askConfirm={askConfirm}

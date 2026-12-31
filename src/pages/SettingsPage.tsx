@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ConfirmOptions } from '../components/ConfirmModal';
 import { FeedbackPanel } from '../components/FeedbackPanel';
 import { PinSettingsCard } from '../components/PinSettingsCard';
-import { db, DEFAULT_QUICK_WEIGHTS, DEFAULT_TARE_PRESETS, type Settings } from '../db';
+import { db, DEFAULT_QUICK_WEIGHTS, DEFAULT_TARE_PRESETS, PIN_SETTING_KEYS, type Settings } from '../db';
 import type { CashRoundingMode } from '../domain/money';
 import { exportSalesArchive, pruneArchivedSales, restoreSalesArchive } from '../utils/archive';
 import { BackupFolderPanel } from '../components/BackupFolderPanel';
@@ -15,30 +15,40 @@ import {
 } from '../utils/backup';
 import { formatDateTimeTr } from '../utils/date';
 
+// Changing these must not remount the form and drop unsaved input: they are saved on their own
+const NOT_IN_FORM_KEY: ReadonlySet<string> = new Set([
+  ...PIN_SETTING_KEYS,
+  'lastBackupAt',
+  'creditEnabled',
+  'creditRiskAccepted',
+  'stockEnabled',
+]);
+
 export function SettingsPage(props: {
   settings?: Settings;
   stats: { categories: number; products: number; sales: number };
   needRefresh?: boolean;
   onUpdateSw?: () => void;
   onLockNow?: () => void;
+  onRecoveryPendingChange?: (pending: boolean) => void;
   onOk: (t: string) => void;
   onErr: (t: string) => void;
   askConfirm: (opts: ConfirmOptions, onConfirm: () => void) => void;
 }) {
-  const { settings, onLockNow, onOk, onErr } = props;
-  // lastBackupAt is not a form field; taking a backup must not remount the form and drop unsaved input.
+  const { settings, onLockNow, onRecoveryPendingChange, onOk, onErr } = props;
   const formKey = settings
-    ? JSON.stringify({
-        ...settings,
-        lastBackupAt: undefined,
-        failedPinAttempts: undefined,
-        pinLockedUntil: undefined,
-      })
+    ? JSON.stringify(Object.entries(settings).filter(([key]) => !NOT_IN_FORM_KEY.has(key)))
     : 'loading';
   return (
     <>
       <SettingsForm key={formKey} {...props} />
-      <PinSettingsCard settings={settings} onLockNow={onLockNow} onOk={onOk} onErr={onErr} />
+      <PinSettingsCard
+        settings={settings}
+        onLockNow={onLockNow}
+        onRecoveryPendingChange={onRecoveryPendingChange}
+        onOk={onOk}
+        onErr={onErr}
+      />
       <FeedbackPanel onOk={onOk} onErr={onErr} />
     </>
   );
@@ -101,6 +111,31 @@ function SettingsForm(props: {
       active = false;
     };
   }, []);
+
+  /** Saved at once: these add whole screens, and are easily lost by leaving without the save button. */
+  const saveSwitch = async (patch: Partial<Settings>, okText: string) => {
+    try {
+      await db.settings.update('main', patch);
+      onOk(okText);
+      return true;
+    } catch {
+      onErr('Ayar kaydedilemedi.');
+      return false;
+    }
+  };
+
+  const toggleCredit = async (next: boolean) => {
+    const patch = next ? { creditEnabled: true, creditRiskAccepted: true } : { creditEnabled: false };
+    if (!(await saveSwitch(patch, next ? 'Veresiye defteri açıldı.' : 'Veresiye defteri kapatıldı.'))) return;
+    setCreditEnabled(next);
+    if (next) setCreditRiskAccepted(true);
+  };
+
+  const toggleStock = async (next: boolean) => {
+    if (await saveSwitch({ stockEnabled: next }, next ? 'Stok takibi açıldı.' : 'Stok takibi kapatıldı.')) {
+      setStockEnabled(next);
+    }
+  };
 
   const saveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -340,7 +375,7 @@ function SettingsForm(props: {
               onChange={e => setDayStartHour(e.target.value)}
             />
             <span className="muted small" style={{ display: 'block', marginTop: 4 }}>
-              Gece yarısından sonra açık dükkanlar için (ör. 04:00 yazılırsa 02:30 satışı önceki güne yazılır).
+              Gece yarısından sonra açık dükkanlar için (örn. 4 yazarsanız 02:30’daki satış önceki güne yazılır).
             </span>
           </label>
 
@@ -409,12 +444,8 @@ function SettingsForm(props: {
               checked={creditEnabled}
               onChange={e => {
                 const next = e.target.checked;
-                if (!next) {
-                  setCreditEnabled(false);
-                  return;
-                }
-                if (creditRiskAccepted) {
-                  setCreditEnabled(true);
+                if (!next || creditRiskAccepted) {
+                  void toggleCredit(next);
                   return;
                 }
                 askConfirm(
@@ -424,10 +455,7 @@ function SettingsForm(props: {
                       'Veresiye kayıtları yalnızca bu cihazda (IndexedDB) tutulur. Telefon bozulursa veya tarayıcı verisi silinirse kayıtlar geri getirilemez.\n\nBu nedenle düzenli yedek almanız zorunludur. Devam edilsin mi?',
                     confirmLabel: 'Riski Kabul Et ve Aç',
                   },
-                  () => {
-                    setCreditRiskAccepted(true);
-                    setCreditEnabled(true);
-                  },
+                  () => void toggleCredit(true),
                 );
               }}
             />
@@ -435,7 +463,7 @@ function SettingsForm(props: {
           </label>
 
           <label className="check">
-            <input type="checkbox" checked={stockEnabled} onChange={e => setStockEnabled(e.target.checked)} />
+            <input type="checkbox" checked={stockEnabled} onChange={e => void toggleStock(e.target.checked)} />
             <span>Stok takibi aktif (satışta stoktan düşülsün)</span>
           </label>
 

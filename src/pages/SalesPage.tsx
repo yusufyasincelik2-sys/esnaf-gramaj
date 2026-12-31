@@ -178,7 +178,7 @@ export function SalesPage(props: {
       }
     }
     const ok = await copyTextSafely(lines.join('\n'));
-    if (ok) onOk('Gün sonu özeti panoya kopyalandı.');
+    if (ok) onOk('Satış özeti panoya kopyalandı.');
     else onErr('Panoya kopyalanamadı.');
   };
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, type CreditSettleMethod, type Product, type Settings, type Supplier } from '../../db';
 import {
@@ -11,21 +11,14 @@ import {
   parseKurusInput,
   parsePieceInput,
 } from '../../domain/money';
+import { EMPTY_PURCHASE_DRAFT, formDrafts, type PurchaseDraft, type PurchaseLineDraft as Line } from '../../services/formDrafts';
 import { addPurchase, calcUnitCost10k, type PurchaseItemInput } from '../../services/supplierService';
 import { PayMethodPicker } from './PayMethodPicker';
 import { SupplierPicker } from './SupplierPicker';
 
 const MAX_VISIBLE = 8;
 
-interface Line {
-  productId: string;
-  qty: string;
-  weightUnit: 'kg' | 'g';
-  total: string;
-  updateCost: boolean;
-}
-
-type PayChoice = 'full' | 'partial' | 'later';
+type PayChoice = NonNullable<PurchaseDraft['payChoice']>;
 const PAY_CHOICES: Array<{ id: PayChoice; label: string }> = [
   { id: 'full', label: 'Tamamı' },
   { id: 'partial', label: 'Bir kısmı' },
@@ -46,14 +39,18 @@ export function PurchaseForm(props: {
 }) {
   const { suppliers, balances, settings, onOk, onErr } = props;
   const products = useLiveQuery(() => db.products.toArray(), [], [] as Product[]);
-  const [supplierId, setSupplierId] = useState<string | null>(null);
-  const [lines, setLines] = useState<Line[]>([]);
+  const [supplierId, setSupplierId] = useState(formDrafts.purchase.supplierId);
+  const [lines, setLines] = useState(formDrafts.purchase.lines);
   const [search, setSearch] = useState('');
-  const [payChoice, setPayChoice] = useState<PayChoice | null>(null);
-  const [paid, setPaid] = useState('');
-  const [method, setMethod] = useState<CreditSettleMethod>('cash');
-  const [note, setNote] = useState('');
+  const [payChoice, setPayChoice] = useState(formDrafts.purchase.payChoice);
+  const [paid, setPaid] = useState(formDrafts.purchase.paid);
+  const [method, setMethod] = useState<CreditSettleMethod>(formDrafts.purchase.method);
+  const [note, setNote] = useState(formDrafts.purchase.note);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    formDrafts.purchase = { supplierId, lines, payChoice, paid, method, note };
+  }, [supplierId, lines, payChoice, paid, method, note]);
 
   const query = normalizeTr(search);
   const matches = query
@@ -109,6 +106,8 @@ export function PurchaseForm(props: {
       onOk(
         `${purchase.supplierName}: ${formatKurus(purchase.totalKurus)} alış kaydedildi.${left > 0 ? ` Borca yazılan: ${formatKurus(left)}.` : ''}`,
       );
+      // Also when the screen was locked or left while saving
+      formDrafts.purchase = EMPTY_PURCHASE_DRAFT;
       setSupplierId(null);
       setLines([]);
       setSearch('');
@@ -172,7 +171,8 @@ export function PurchaseForm(props: {
             ))}
             {query && matches.length === 0 && (
               <span className="muted small">
-                Eklenecek ürün bulunamadı. Yeni ürünü önce &quot;Ürünler&quot; sekmesinden kaydedin.
+                Eklenecek ürün bulunamadı. Listede zaten olabilir veya pasif olabilir. Yeni ürünse önce Ürünler bölümünden
+                kaydedin; bu form kaybolmaz.
               </span>
             )}
           </div>

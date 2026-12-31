@@ -106,7 +106,7 @@ export function CustomerPicker(props: {
       </div>
       {exactMatch && !exactMatch.isActive && (
         <div className="muted small" style={{ marginTop: 6 }}>
-          {exactMatch.name} pasif durumda. Veresiye ekranından aktif edebilirsiniz.
+          {exactMatch.name} pasif durumda. Veresiye ekranında adını aratıp açın, “Aktif Et” düğmesine basın.
         </div>
       )}
     </div>

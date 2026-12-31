@@ -22,6 +22,12 @@ export function LockScreen(props: {
   const remainingSec = Math.min(LOCKOUT_MS / 1000, Math.max(0, Math.ceil((lockedUntil - nowTs) / 1000)));
   const isTemporarilyLocked = remainingSec > 0;
 
+  // A lockout written while the clock was ahead would otherwise last until that wrong time passes
+  useEffect(() => {
+    const latest = Date.now() + LOCKOUT_MS;
+    if (lockedUntil > latest) void db.settings.update('main', { pinLockedUntil: latest }).catch(() => undefined);
+  }, [lockedUntil]);
+
   useEffect(() => {
     if (!isTemporarilyLocked) return;
     const timer = setInterval(() => setNowTs(Date.now()), 500);
@@ -44,7 +50,8 @@ export function LockScreen(props: {
     try {
       const ok = await verifySecret(candidate, settings.pinSalt, settings.pinHash);
       if (ok) {
-        await db.settings.update('main', { failedPinAttempts: 0, pinLockedUntil: 0 });
+        // The right PIN opens the app even when the storage is full
+        await db.settings.update('main', { failedPinAttempts: 0, pinLockedUntil: 0 }).catch(() => undefined);
         setPin('');
         onUnlock();
         return;
@@ -61,6 +68,9 @@ export function LockScreen(props: {
         setError(`Hatalı PIN. Kalan deneme hakkı: ${MAX_PIN_ATTEMPTS - nextAttempts}`);
       }
       setPin('');
+    } catch {
+      setPin('');
+      setError('PIN denetlenemedi. Tekrar deneyin.');
     } finally {
       setBusy(false);
     }
@@ -69,7 +79,9 @@ export function LockScreen(props: {
   const submitRecovery = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busy || !settings.recoveryHash || !settings.recoverySalt) return;
-    const cleaned = recoveryInput.trim().toUpperCase();
+    // Accepts the code with, without or with misplaced dashes
+    const chars = recoveryInput.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const cleaned = (chars.match(/.{1,4}/g) ?? []).join('-');
     if (!cleaned) {
       setError('Kurtarma kodunu girin.');
       return;
@@ -93,6 +105,8 @@ export function LockScreen(props: {
         pinLockedUntil: 0,
       });
       onUnlock();
+    } catch {
+      setError('Kilit kaldırılamadı. Tekrar deneyin.');
     } finally {
       setBusy(false);
     }

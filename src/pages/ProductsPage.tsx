@@ -14,6 +14,7 @@ import {
   toEditablePriceInput,
   type PriceUnit,
 } from '../domain/money';
+import { formDrafts } from '../services/formDrafts';
 import {
   bulkUpdateProductPrices,
   deleteProduct,
@@ -68,8 +69,9 @@ export function ProductsPage(props: {
   const [stockQtyInput, setStockQtyInput] = useState('');
   const [loadedStock, setLoadedStock] = useState<{ input: string; isPiece: boolean } | null>(null);
   const [minStockQtyInput, setMinStockQtyInput] = useState('');
+  const [loadedPrices, setLoadedPrices] = useState<{ price: string; cost: string } | null>(null);
   const [filter, setFilter] = useState('');
-  const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
+  const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>(formDrafts.prices);
   const [stockModalProduct, setStockModalProduct] = useState<Product | null>(null);
 
   const tabRefs = useRef<Record<ProductsSubTab, HTMLButtonElement | null>>({
@@ -82,6 +84,7 @@ export function ProductsPage(props: {
   });
 
   useEffect(() => {
+    formDrafts.prices = priceDrafts;
     onDirtyChange?.(Object.keys(priceDrafts).length > 0);
   }, [priceDrafts, onDirtyChange]);
 
@@ -95,6 +98,10 @@ export function ProductsPage(props: {
   const effectiveCategoryId = categoryId || defaultCatId;
   const stockEnabled = Boolean(settings?.stockEnabled);
   const tarePresets = settings?.tarePresets?.length ? settings.tarePresets : DEFAULT_TARE_PRESETS;
+
+  const runQuick = (action: Promise<unknown>) => {
+    action.catch(err => onErr(err instanceof Error ? err.message : 'Değişiklik kaydedilemedi.'));
+  };
 
   const resetForm = () => {
     setEditingId(null);
@@ -115,13 +122,18 @@ export function ProductsPage(props: {
   };
 
   const startEdit = (p: Product) => {
+    // On a phone the form is above the list, out of sight
+    window.scrollTo(0, 0);
     setSubTab('list');
     setEditingId(p.id);
     setName(p.name);
     setBarcodeInput(p.barcode ?? '');
     setCategoryId(p.categoryId);
-    setPriceInput(toEditablePriceInput(p.unitPrice10k));
-    setCostPriceInput(p.costPrice10k !== undefined ? toEditablePriceInput(p.costPrice10k) : '');
+    const priceText = toEditablePriceInput(p.unitPrice10k);
+    const costText = p.costPrice10k !== undefined ? toEditablePriceInput(p.costPrice10k) : '';
+    setPriceInput(priceText);
+    setCostPriceInput(costText);
+    setLoadedPrices({ price: priceText, cost: costText });
     setPriceUnit(p.priceUnit);
     setDefaultTareInput(p.defaultTareTenths ? toEditableGramInput(p.defaultTareTenths) : '');
     setIsFavorite(p.isFavorite);
@@ -156,12 +168,17 @@ export function ProductsPage(props: {
     if (!trimmed) { onErr('Ürün adı boş olamaz.'); return; }
     if (trimmed.length < 2) { onErr('Ürün adı en az 2 karakter olmalı.'); return; }
     if (!effectiveCategoryId) { onErr('Kategori seçin.'); return; }
-    const price10k = parsePriceInput(priceInput);
+    // An untouched price stays as saved: the morning list or a purchase may have changed it since loading
+    const saved = products.find(p => p.id === editingId && p.priceUnit === priceUnit);
+    const price10k =
+      saved && loadedPrices?.price === priceInput ? saved.unitPrice10k : parsePriceInput(priceInput);
     if (!price10k) { onErr('Birim fiyat 0\'dan büyük olmalı.'); return; }
     if (price10k > 100_000_000) { onErr('Birim fiyat çok yüksek görünüyor. Lütfen kontrol edin.'); return; }
 
     let costPrice10k: number | undefined;
-    if (costPriceInput.trim()) {
+    if (saved && loadedPrices?.cost === costPriceInput) {
+      costPrice10k = saved.costPrice10k;
+    } else if (costPriceInput.trim()) {
       const parsedCost = parsePriceInput(costPriceInput);
       if (parsedCost === null) { onErr('Alış fiyatı geçersiz.'); return; }
       if (parsedCost > 100_000_000) { onErr('Alış fiyatı çok yüksek görünüyor.'); return; }
@@ -645,7 +662,7 @@ export function ProductsPage(props: {
               onChange={e => setFilter(e.target.value)}
             />
             <div className="list">
-              {visible.length === 0 && <div className="empty">Henüz ürün yok.</div>}
+              {visible.length === 0 && <div className="empty">{filter ? 'Aramanıza uygun ürün yok.' : 'Henüz ürün yok.'}</div>}
               {visible.map((p, idx) => {
                 const cat = categoryMap.get(p.categoryId);
                 const qty = p.stockQty ?? 0;
@@ -685,7 +702,7 @@ export function ProductsPage(props: {
                             className="btn small"
                             disabled={idx === 0}
                             aria-label={`${p.name} yukarı taşı`}
-                            onClick={() => void moveProductOrder(p.id, -1)}
+                            onClick={() => runQuick(moveProductOrder(p.id, -1))}
                           >
                             ↑
                           </button>
@@ -694,7 +711,7 @@ export function ProductsPage(props: {
                             className="btn small"
                             disabled={idx === visible.length - 1}
                             aria-label={`${p.name} aşağı taşı`}
-                            onClick={() => void moveProductOrder(p.id, 1)}
+                            onClick={() => runQuick(moveProductOrder(p.id, 1))}
                           >
                             ↓
                           </button>
@@ -708,7 +725,7 @@ export function ProductsPage(props: {
                       <button
                         type="button"
                         className="btn small"
-                        onClick={() => void toggleProductFavorite(p.id, !p.isFavorite)}
+                        onClick={() => runQuick(toggleProductFavorite(p.id, !p.isFavorite))}
                         aria-label={p.isFavorite ? `${p.name} favoriden çıkar` : `${p.name} favoriye ekle`}
                       >
                         {p.isFavorite ? '★' : '☆'}
@@ -716,7 +733,7 @@ export function ProductsPage(props: {
                       <button
                         type="button"
                         className="btn small"
-                        onClick={() => void toggleProductActive(p.id, !p.isActive)}
+                        onClick={() => runQuick(toggleProductActive(p.id, !p.isActive))}
                       >
                         {p.isActive ? 'Pasife al' : 'Aktifleştir'}
                       </button>
