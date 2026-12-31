@@ -789,3 +789,6 @@ input[type="checkbox"]:focus-visible, .color-input:focus-visible {
 .cash-rows > div { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line); }
 .cash-rows dt { color: var(--muted); font-weight: 600; }
 .cash-rows dd { margin: 0; font-weight: 800; text-align: right; }
+
+textarea { font: inherit; color: inherit; }
+textarea.input { width: 100%; resize: vertical; }

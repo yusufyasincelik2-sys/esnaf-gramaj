@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ConfirmOptions } from '../components/ConfirmModal';
+import { FeedbackPanel } from '../components/FeedbackPanel';
 import { PinSettingsCard } from '../components/PinSettingsCard';
 import { db, DEFAULT_QUICK_WEIGHTS, DEFAULT_TARE_PRESETS, type Settings } from '../db';
 import type { CashRoundingMode } from '../domain/money';
@@ -38,6 +39,7 @@ export function SettingsPage(props: {
     <>
       <SettingsForm key={formKey} {...props} />
       <PinSettingsCard settings={settings} onLockNow={onLockNow} onOk={onOk} onErr={onErr} />
+      <FeedbackPanel onOk={onOk} onErr={onErr} />
     </>
   );
 }

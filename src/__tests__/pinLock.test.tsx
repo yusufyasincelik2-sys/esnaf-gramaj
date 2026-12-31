@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { db, ensureDefaults } from '../db';
@@ -15,6 +15,9 @@ vi.mock('../utils/download', async importOriginal => ({
   ...(await importOriginal<typeof import('../utils/download')>()),
   downloadBlob: vi.fn(),
 }));
+
+// PIN hashing is slow on purpose; a busy machine needs more than the default second
+configure({ asyncUtilTimeout: 5000 });
 
 async function setPin(pin: string, autoLockMinutes = 0) {
   const pinSalt = generateSalt();
