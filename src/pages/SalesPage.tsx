@@ -3,6 +3,11 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import type { ConfirmOptions } from '../components/ConfirmModal';
 import { SettleCreditModal } from '../components/credit/SettleCreditModal';
 import { ReceiptModal } from '../components/ReceiptModal';
+import { PeriodComparison } from '../components/reports/PeriodComparison';
+import { PeriodPicker } from '../components/reports/PeriodPicker';
+import { RevenueChart } from '../components/reports/RevenueChart';
+import { useRangeSales } from '../components/reports/useRangeSales';
+import { useReportPeriod } from '../components/reports/useReportPeriod';
 import { db, type CreditPayment, type Customer, type Sale, type Settings, type StockMovement } from '../db';
 import {
   PAYMENT_LABELS,
@@ -12,15 +17,15 @@ import {
   formatPrice10k,
   normalizeTr,
 } from '../domain/money';
+import { ALL_PRESET_LIMIT, buildRevenueSeries, formatRangeTr, getComparison } from '../domain/reportPeriods';
 import { summarizeSales } from '../domain/summarizeSales';
-import { useToday } from '../hooks/useToday';
 import { cancelSale, getSaleCreditKurus, isOpenUnassignedCredit, isSaleCreditSale } from '../services/saleService';
-import { formatDateTimeTr, formatDayTr, getBusinessDay, shiftDay } from '../utils/date';
+import { formatDateTimeTr, getBusinessDay } from '../utils/date';
 import { copyTextSafely, csvEscape, downloadBlob } from '../utils/download';
+import '../styles/reports.css';
 
-type RangePreset = 'today' | 'yesterday' | 'last7' | 'all' | 'custom';
 const PAGE_SIZE = 50;
-const ALL_PRESET_LIMIT = 1000;
+const NO_SALES: Sale[] = [];
 
 export function SalesPage(props: {
   settings?: Settings;
@@ -30,13 +35,8 @@ export function SalesPage(props: {
 }) {
   const { settings, onOk, onErr, askConfirm } = props;
   const dayStartHour = settings?.dayStartHour ?? 0;
-  const todayDay = useToday(dayStartHour);
-  const yesterdayDay = shiftDay(todayDay, -1);
-  const last7Start = shiftDay(todayDay, -6);
-
-  const [preset, setPreset] = useState<RangePreset>('today');
-  const [fromDay, setFromDay] = useState(todayDay);
-  const [toDay, setToDay] = useState(todayDay);
+  const period = useReportPeriod(dayStartHour);
+  const { preset, today: todayDay, range: effectiveRange } = period;
   const [search, setSearch] = useState('');
   const deferredSearch = useDeferredValue(search);
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -44,50 +44,26 @@ export function SalesPage(props: {
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [settlingSale, setSettlingSale] = useState<Sale | null>(null);
 
-  const effectiveRange = useMemo(() => {
-    if (preset === 'today') return { from: todayDay, to: todayDay };
-    if (preset === 'yesterday') return { from: yesterdayDay, to: yesterdayDay };
-    if (preset === 'last7') return { from: last7Start, to: todayDay };
-    if (preset === 'all') return { from: '0000-01-01', to: '9999-12-31' };
-    return {
-      from: fromDay <= toDay ? fromDay : toDay,
-      to: fromDay <= toDay ? toDay : fromDay,
-    };
-  }, [preset, todayDay, yesterdayDay, last7Start, fromDay, toDay]);
+  const loadedSales = useRangeSales(preset, effectiveRange, { withCreditSettledInRange: true });
+  const rangeSales = loadedSales ?? NO_SALES;
+  const isLoading = loadedSales === undefined;
 
-  const rangeSales = useLiveQuery(
-    async () => {
-      if (preset === 'all') {
-        return db.sales.orderBy('createdAt').reverse().limit(ALL_PRESET_LIMIT).toArray();
-      }
-      const [byBusinessDay, bySettledDay] = await Promise.all([
-        db.sales.where('businessDay').between(effectiveRange.from, effectiveRange.to, true, true).toArray(),
-        db.sales
-          .where('creditSettledBusinessDay')
-          .between(effectiveRange.from, effectiveRange.to, true, true)
-          .toArray(),
-      ]);
-      const merged = new Map<string, Sale>();
-      for (const s of byBusinessDay) merged.set(s.id, s);
-      for (const s of bySettledDay) merged.set(s.id, s);
-      return Array.from(merged.values()).sort((a, b) => b.createdAt - a.createdAt);
-    },
-    [preset, effectiveRange.from, effectiveRange.to],
-    [] as Sale[],
+  const comparison = useMemo(() => getComparison(preset, effectiveRange, todayDay), [preset, effectiveRange, todayDay]);
+  const previousSales = useRangeSales(preset, comparison?.range ?? null);
+
+  // "Son 1000" lists sales by count, so payments and waste are limited to the days those sales span
+  const paymentsFrom = useMemo(
+    () =>
+      preset === 'all'
+        ? rangeSales.reduce((min, s) => (s.businessDay < min ? s.businessDay : min), todayDay)
+        : effectiveRange.from,
+    [preset, rangeSales, todayDay, effectiveRange.from],
   );
 
   // Compound index [type+createdAt] bounds waste query to selected period
   const wasteMovements = useLiveQuery(
     async () => {
-      if (preset === 'all') {
-        return db.stockMovements
-          .where('[type+createdAt]')
-          .between(['waste', 0], ['waste', Number.MAX_SAFE_INTEGER], true, true)
-          .reverse()
-          .limit(ALL_PRESET_LIMIT)
-          .toArray();
-      }
-      const [fy = 2020, fm = 1, fd = 1] = effectiveRange.from.split('-').map(Number);
+      const [fy = 2020, fm = 1, fd = 1] = paymentsFrom.split('-').map(Number);
       const [ty = 2030, tm = 12, td = 31] = effectiveRange.to.split('-').map(Number);
       const startMs = new Date(fy, fm - 1, fd, dayStartHour, 0, 0).getTime() - 86_400_000;
       const endMs = new Date(ty, tm - 1, td + 1, dayStartHour, 0, 0).getTime() + 86_400_000;
@@ -96,13 +72,10 @@ export function SalesPage(props: {
         .between(['waste', startMs], ['waste', endMs], true, true)
         .toArray();
     },
-    [preset, effectiveRange.from, effectiveRange.to, dayStartHour],
+    [paymentsFrom, effectiveRange.to, dayStartHour],
     [] as StockMovement[],
   );
 
-  // "Son 1000" lists sales by count, so payments are limited to the days those sales span
-  const paymentsFrom =
-    preset === 'all' ? rangeSales.reduce((min, s) => (s.businessDay < min ? s.businessDay : min), todayDay) : effectiveRange.from;
   const rangePayments = useLiveQuery(
     () => db.creditPayments.where('businessDay').between(paymentsFrom, effectiveRange.to, true, true).toArray(),
     [paymentsFrom, effectiveRange.to],
@@ -126,17 +99,26 @@ export function SalesPage(props: {
     for (const m of wasteMovements) {
       if (m.costKurusSnapshot === undefined) continue;
       const bDay = getBusinessDay(m.createdAt, dayStartHour);
-      if (bDay >= effectiveRange.from && bDay <= effectiveRange.to) {
+      if (bDay >= paymentsFrom && bDay <= effectiveRange.to) {
         total += m.costKurusSnapshot;
       }
     }
     return total;
-  }, [wasteMovements, dayStartHour, effectiveRange.from, effectiveRange.to]);
+  }, [wasteMovements, dayStartHour, paymentsFrom, effectiveRange.to]);
 
   // Totals cover the whole period; the search box only narrows the list below.
   const summary = useMemo(
     () => summarizeSales(rangeSales, effectiveRange, settings?.estimatedVatPercent ?? 0, rangePayments),
     [rangeSales, rangePayments, effectiveRange, settings?.estimatedVatPercent],
+  );
+
+  const previousSummary = useMemo(
+    () => (comparison && previousSales ? summarizeSales(previousSales, comparison.range) : null),
+    [comparison, previousSales],
+  );
+  const revenueSeries = useMemo(
+    () => (preset === 'all' ? null : buildRevenueSeries(rangeSales, effectiveRange, todayDay)),
+    [preset, rangeSales, effectiveRange, todayDay],
   );
 
   const handleCancelSale = (sale: Sale) => {
@@ -165,14 +147,7 @@ export function SalesPage(props: {
 
   const copyEndOfDaySummary = async () => {
     const title = settings?.businessName?.trim() || 'Esnaf Gramaj';
-    const rangeLabel =
-      preset === 'today'
-        ? formatDayTr(todayDay)
-        : preset === 'yesterday'
-          ? formatDayTr(yesterdayDay)
-          : preset === 'all'
-            ? `Son ${ALL_PRESET_LIMIT} Kayıt`
-            : `${formatDayTr(effectiveRange.from)} - ${formatDayTr(effectiveRange.to)}`;
+    const rangeLabel = preset === 'all' ? `Son ${ALL_PRESET_LIMIT} Kayıt` : formatRangeTr(effectiveRange);
 
     const lines = [
       `${title} — Satış Özeti (${rangeLabel})`,
@@ -339,70 +314,16 @@ export function SalesPage(props: {
         <div className="panel-header">
           <h2>Satış Raporu</h2>
           <div className="banner-actions">
-            <button type="button" className="btn small" onClick={exportCsv}>
+            <button type="button" className="btn small" disabled={isLoading} onClick={exportCsv}>
               CSV İndir
             </button>
-            <button type="button" className="btn small" onClick={() => void copyEndOfDaySummary()}>
+            <button type="button" className="btn small" disabled={isLoading} onClick={() => void copyEndOfDaySummary()}>
               Özeti Kopyala
             </button>
           </div>
         </div>
 
-        <div className="chip-row">
-          <button
-            type="button"
-            className={preset === 'today' ? 'chip active' : 'chip'}
-            aria-pressed={preset === 'today'}
-            onClick={() => { setPreset('today'); setVisibleCount(PAGE_SIZE); }}
-          >
-            Bugün
-          </button>
-          <button
-            type="button"
-            className={preset === 'yesterday' ? 'chip active' : 'chip'}
-            aria-pressed={preset === 'yesterday'}
-            onClick={() => { setPreset('yesterday'); setVisibleCount(PAGE_SIZE); }}
-          >
-            Dün
-          </button>
-          <button
-            type="button"
-            className={preset === 'last7' ? 'chip active' : 'chip'}
-            aria-pressed={preset === 'last7'}
-            onClick={() => { setPreset('last7'); setVisibleCount(PAGE_SIZE); }}
-          >
-            Son 7 Gün
-          </button>
-          <button
-            type="button"
-            className={preset === 'all' ? 'chip active' : 'chip'}
-            aria-pressed={preset === 'all'}
-            onClick={() => { setPreset('all'); setVisibleCount(PAGE_SIZE); }}
-          >
-            Son {ALL_PRESET_LIMIT}
-          </button>
-          <button
-            type="button"
-            className={preset === 'custom' ? 'chip active' : 'chip'}
-            aria-pressed={preset === 'custom'}
-            onClick={() => { setPreset('custom'); setVisibleCount(PAGE_SIZE); }}
-          >
-            Tarih Seç
-          </button>
-        </div>
-
-        {preset === 'custom' && (
-          <div className="field-row" style={{ marginBottom: 14, maxWidth: 460 }}>
-            <label className="field" style={{ flex: 1, marginBottom: 0 }}>
-              <span className="label">Başlangıç</span>
-              <input type="date" className="input" value={fromDay} onChange={e => setFromDay(e.target.value)} />
-            </label>
-            <label className="field" style={{ flex: 1, marginBottom: 0 }}>
-              <span className="label">Bitiş</span>
-              <input type="date" className="input" value={toDay} onChange={e => setToDay(e.target.value)} />
-            </label>
-          </div>
-        )}
+        <PeriodPicker period={period} onChange={() => setVisibleCount(PAGE_SIZE)} />
 
         <div className="summary-grid">
           <div className="stat-card stat-main">
@@ -478,6 +399,19 @@ export function SalesPage(props: {
           </div>
         )}
 
+        {!isLoading && comparison && previousSummary && (
+          <PeriodComparison
+            label={comparison.label}
+            current={summary}
+            previous={previousSummary}
+            isOngoing={effectiveRange.from <= todayDay && effectiveRange.to >= todayDay}
+          />
+        )}
+
+        {!isLoading && revenueSeries && (
+          <RevenueChart key={`${effectiveRange.from}|${effectiveRange.to}`} series={revenueSeries} />
+        )}
+
         {summary.topProducts.length > 0 && (
           <div className="top-products">
             <div className="fav-strip-label">Dönemin En Çok Satanları</div>
@@ -512,7 +446,9 @@ export function SalesPage(props: {
           />
         </div>
 
-        {filteredSales.length === 0 && <div className="empty">Seçilen aralıkta satış kaydı bulunamadı.</div>}
+        {filteredSales.length === 0 && (
+          <div className="empty">{isLoading ? 'Yükleniyor...' : 'Seçilen aralıkta satış kaydı bulunamadı.'}</div>
+        )}
 
         <div className="list">
           {pagedSales.map(sale => {

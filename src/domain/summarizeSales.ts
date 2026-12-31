@@ -1,6 +1,7 @@
 import type { CreditPayment, Sale } from '../db';
 import { getSaleCreditKurus, isSaleCreditSale } from '../services/saleService';
 import { calcAllocatedKnownRevenueKurus, divHalfUpBigInt } from './money';
+import { groupProductSales } from './productProfit';
 
 export interface TopProductStat {
   key: string;
@@ -60,8 +61,6 @@ export function summarizeSales(
   let knownCostRevenueTotal = 0;
   let knownCostTotal = 0;
   let missingCostItemCount = 0;
-
-  const productStats = new Map<string, TopProductStat>();
 
   // Collected credit enters the register of the day it was received, never that day's revenue
   const addCollectedCredit = (method: CreditPayment['method'], amountKurus: number) => {
@@ -134,23 +133,6 @@ export function summarizeSales(
         knownCostRevenueTotal += allocatedRev;
         knownCostTotal += itemsWithCost.reduce((acc, it) => acc + (it.lineCostKurus ?? 0), 0);
       }
-
-      for (const it of s.items) {
-        const unit: 'g' | 'piece' = it.priceUnitSnapshot === 'piece' ? 'piece' : 'g';
-        const key = `${it.productNameSnapshot}__${unit}`;
-        const prev = productStats.get(key) ?? {
-          key,
-          name: it.productNameSnapshot,
-          unit,
-          totalKurus: 0,
-          totalGramTenths: 0,
-          totalPieces: 0,
-        };
-        prev.totalKurus += it.lineTotalKurus;
-        prev.totalGramTenths += it.quantityGramTenths;
-        prev.totalPieces += it.quantityPieces;
-        productStats.set(key, prev);
-      }
     }
 
     // Credit settlement goes to the cash/card/transfer register of the day it was SETTLED
@@ -160,7 +142,18 @@ export function summarizeSales(
     }
   }
 
-  const topProducts = [...productStats.values()].sort((a, b) => b.totalKurus - a.totalKurus).slice(0, 5);
+  // Same shares as the product report, so discounts are taken off here too
+  const topProducts = groupProductSales(sales, range)
+    .sort((a, b) => b.revenueKurus - a.revenueKurus)
+    .slice(0, 5)
+    .map(({ key, name, unit, revenueKurus, totalGramTenths, totalPieces }) => ({
+      key,
+      name,
+      unit,
+      totalKurus: revenueKurus,
+      totalGramTenths,
+      totalPieces,
+    }));
   const knownProfitTotal = knownCostRevenueTotal - knownCostTotal;
 
   let estimatedVatKurus = 0;
