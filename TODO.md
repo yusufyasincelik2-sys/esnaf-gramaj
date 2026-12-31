@@ -99,3 +99,12 @@ Kalan riskler:
 - [x] Seçilen klasöre doğrulanmış yedek (gün kapanışı ve günün ilk açılışı), gün kapanışında yedek uyarısı, altta son yedek zamanı.
 - [x] **Doğrulama:** `npm test` (8 dosya, 55 test), `npm run lint` ve `npm run build` temiz; tarayıcının kendi dosya alanıyla denendi.
 - [ ] Gerçek klasör seçme penceresi ve izin sorusuyla Edge'de deneme.
+
+## Deneme Sürümü 1.0 (31 Aralık 2026)
+- [x] PIN kilidi: kurtarma kodu, elle ve süreyle kilitleme; PIN yedek dosyasına yazılmaz.
+- [x] Mal alışı ve toptancı borcu (`EsnafDB` v8: `suppliers`, `purchases`, `supplierPayments`; yedek sürümü 8).
+- [x] Veresiyede bekleyen gün ve müşteri limiti.
+- [x] Barkodla satış, alınacaklar listesi, raf etiketi yazdırma.
+- [x] Önceki dönemle karşılaştırma, ciro grafiği, ürün kârı.
+- [x] Sorun bildirme alanı ve `docs/deneme-rehberi.md`.
+- [ ] Gerçek telefon, yazıcı ve USB barkod okuyucuyla deneme.
