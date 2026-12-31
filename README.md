@@ -16,14 +16,22 @@ Tarayıcıda terminalde çıkan adresi aç (genelde `http://localhost:5173`).
 ## Komutlar
 
 - `npm run dev` — geliştirme sunucusu
+- `npm test` — testler
+- `npm run lint` — kod denetimi
 - `npm run build` — TypeScript kontrol + üretim build
 - `npm run preview` — build önizleme
 
-## Proje Durumu
+## Özellikler
 
-- **Faz 1 (MVP):** Tamamlandı
-- **Faz 2:** Satış geçmişi/ödeme/rapor/yedekleme (planlandı)
-- **Faz 3:** Fiş/stok/indirim/adet birimi (planlandı)
+- Gram/kg/adet satış, dara, ters hesaplama, indirim, parçalı ödeme, bilgi fişi, barkod okuyucu
+- Ürün, stok, sabah fiyat listesi, alınacaklar listesi, fiyat etiketi
+- Mal alışı ve toptancı borcu
+- Veresiye defteri, müşteri limiti, geciken borçlar
+- Kasa, gider ve gün sonu; dönem raporları ve ürün kârı
+- PIN kilidi, yedekleme, çevrimdışı çalışma
+
+Canlı adres: https://esnaf-gramaj.vercel.app (`main` dalı)
+Deneme rehberi: `docs/deneme-rehberi.md`
 
 Detaylı plan: `docs/plan-v2.md`  
 Yapılacaklar: `TODO.md`  
@@ -40,8 +48,9 @@ Teknik kararlar: `KARARLAR.md`
 
 ## Klasörler
 
-- `src/utils/money.ts` — para/gramaj hesaplama yardımcıları
+- `src/domain/money.ts` — para/gramaj hesaplama yardımcıları
 - `src/db.ts` — Dexie/IndexedDB şeması ve varsayılanlar
-- `src/App.tsx` — ekranlar (Satış/Ürünler/Kategoriler)
+- `src/services/` — kayıt işlemleri
+- `src/pages/`, `src/components/` — ekranlar
 - `src/index.css` — stil
 - `vite.config.ts` — PWA ayarları

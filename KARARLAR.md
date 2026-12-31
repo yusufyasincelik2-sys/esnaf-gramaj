@@ -55,3 +55,21 @@ Bu dosya projede alınan teknik/ürün kararlarını sabitler. Farklı AI'lar ay
 - Her yedek ayrı dosyadır. Uygulama yalnızca bu cihazın yazdığı eski dosyaları siler: son 30 yedek ve her ayın son yedeği kalır
 - Klasör seçimi cihaza özeldir (`esnaf-gramaj-device`), yedeğe girmez ve geri yüklemeden etkilenmez
 - Uygulamanın kendi klasörü seçilemez; yedek, arşiv ve CSV dosyaları `.gitignore` içindedir
+
+## 9) PIN kilidi
+- PIN bu cihaza özeldir: özeti yedeğe yazılmaz, yedek geri yüklenince mevcut kilit korunur
+- PIN ekranı kilitler, kayıtları şifrelemez
+- Hareketsizlik süresi geçen zamana göre ölçülür; telefon uykudan dönünce de kilitlenir
+
+## 10) Mal alışı ve toptancı
+- Toptancı bakiyesi saklanmaz; `iptal edilmemiş alışlar − iptal edilmemiş ödemeler` olarak hesaplanır
+- Nakit ödeme kasaya gider olarak yazılır ve yalnızca toptancı sayfasından iptal edilir
+- Alış iptali stoğu geri alır; alış fiyatını yalnızca o zamandan beri değişmediyse eski haline getirir
+
+## 11) Veresiye limiti ve gecikme
+- Tahsilatlar en eski borçtan düşülür; geciken gün kayıtlardan hesaplanır, saklanmaz
+- Limit satışı engellemez, onay ister. Boş limit sınırsız demektir
+
+## 12) Raporlar
+- Dönem karşılaştırması aynı uzunluktaki önceki dönemle yapılır
+- Ürün kârında satış indirimi kalemlere kuruşu kuruşuna dağıtılır; alış fiyatı olmayan ürüne kâr yazılmaz
